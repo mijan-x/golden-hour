@@ -24,7 +24,7 @@ class Settings:
     admin_password: str
 
 
-def _async_url(url: str) -> str:
+def async_url(url: str) -> str:
     """Supabase gives postgresql:// URLs. SQLAlchemy needs the async driver in the name."""
     for prefix in ("postgres://", "postgresql://"):
         if url.startswith(prefix):
@@ -39,7 +39,7 @@ def settings() -> Settings:
     return Settings(
         city_url=os.environ.get("CITY_URL", "http://localhost:12027").rstrip("/"),
         city_key=os.environ.get("CITY_KEY", ""),
-        database_url=_async_url(os.environ.get("DATABASE_URL", "").strip() or default_database),
+        database_url=async_url(os.environ.get("DATABASE_URL", "").strip() or default_database),
         # On Vercel the engine is a daemon of its own. On a laptop one process does both.
         run_engine=os.environ.get("RUN_ENGINE", "0" if os.environ.get("VERCEL") else "1") == "1",
         cerebras_key=os.environ.get("CEREBRAS_API_KEY", ""),

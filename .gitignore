@@ -6,3 +6,5 @@ node_modules/
 data/golden_hour.db*
 .DS_Store
 data/.sync.tar
+.vercel
+.env*

@@ -30,6 +30,8 @@ Our tables are in the schema `golden_hour`, not `public`, so Supabase's public w
 
 A changed variable works only after **Redeploy**.
 
+**Or with one command:** `.venv/bin/python scripts/deploy.py`. It tests the database password, asks which Vercel account to use, sends the settings in `.env` there, pushes the code and deploys it. Run it again after any change.
+
 ## 3. Rehearse against the Test Runner
 
 The engine online can't reach a laptop, so open a tunnel: `brew install cloudflared`, then `cloudflared tunnel --url http://localhost:12027`.
