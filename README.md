@@ -148,4 +148,4 @@ Tests: `cd backend && uv run --no-project python -m pytest -q`
 | [<img src="https://github.com/mijan-x.png?size=80" width="40" alt="">](https://github.com/mijan-x) | **Md. Mijanur Rahman** · [@mijan-x](https://github.com/mijan-x) | Team leader, backend and deployment |
 | [<img src="https://github.com/Maverick-145.png?size=80" width="40" alt="">](https://github.com/Maverick-145) | **Antu Dev Nath** · [@Maverick-145](https://github.com/Maverick-145) | Front end |
 | [<img src="https://github.com/HasanAl-17.png?size=80" width="40" alt="">](https://github.com/HasanAl-17) | **Md. Hasan Ahmed** · [@HasanAl-17](https://github.com/HasanAl-17) | Team member |
-| [<img src="https://github.com/charcha23.png?size=80" width="40" alt="">](https://github.com/charcha23) | [@charcha23](https://github.com/charcha23) | Team member |
+| [<img src="https://github.com/charcha23.png?size=80" width="40" alt="">](https://github.com/charcha23) | **Charcha Talukder** · [@charcha23](https://github.com/charcha23) | Team member |
