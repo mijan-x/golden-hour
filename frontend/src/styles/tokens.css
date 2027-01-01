@@ -1,0 +1,38 @@
+/* Golden Hour: a calm, light workspace in the colours of the sunset. Change the look here, not in the components. */
+:root {
+  color-scheme: light;
+
+  --page: #fbf7f9;
+  --panel: #ffffff;
+  --panel-up: #fdf6f5;
+  --line: #efe4ec;
+  --text-main: #2b1438;
+  --text-soft: #6d5a7a;
+
+  --plum: #5a1f78;
+  --pink: #c9327c;
+  --orange: #f07a3c;
+  --gold: #ffb84d;
+  --sunset: linear-gradient(100deg, #d63a84, #f2793f);
+
+  /* Meaning. Always used together with words or a symbol, never alone. */
+  --ice: #0b7699;      /* frozen, so it is safe */
+  --hot: #c8285a;      /* involved, gone, urgent */
+  --amber: #a65b00;    /* unsure, or still able to move */
+  --mint: #0f7a61;     /* innocent, healthy */
+  --victim: #6b3fa8;   /* the person who lost money */
+
+  /* Fills of charts. Checked for colour-blind readers, next to each other. */
+  --risk-high: #c8285a;
+  --risk-medium: #e8920c;
+  --risk-low: #12876b;
+  --risk-unknown: #b9abc3;
+
+  --font-text: 'Barlow', 'Noto Sans Bengali', system-ui, sans-serif;
+  --font-brand: 'Barlow Condensed', 'Noto Sans Bengali', 'Barlow', sans-serif;
+
+  --round: 16px;
+  --round-small: 10px;
+  --shadow: 0 1px 2px #5a1f780a, 0 10px 28px -12px #5a1f7824;
+  --shadow-up: 0 2px 6px #5a1f7814, 0 24px 60px -16px #5a1f784d;
+}
