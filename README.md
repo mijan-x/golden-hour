@@ -71,7 +71,7 @@ flowchart TD
 
 | We chose | Instead of | Because |
 |---|---|---|
-| The LLM reads and writes. Code decides and acts | An LLM agent that calls the bank API | The same facts must give the same decision, and we must be able to defend it. An order hidden in a message, a file or a payment note can't move money, because the model has no way to act |
+| The LLM reads and writes. Code scores, decides and acts | An LLM agent that calls the bank API | The same facts must give the same decision, and we must be able to defend it. An order hidden in a message, a file or a payment note can't move money, because the model has no way to act. How it reads the caller's story does add points, so we check every id and amount against the bank's records |
 | Points for and against an account, each with a reason | One LLM verdict, or a trained model | An officer can follow every point and disagree with one. There is no data to train on |
 | Two limits: 38 for an account that the owner reported, 45 for accounts further on | One limit | City Notice 2 asks for only a light check before freezing reported money. An account that nobody reported deserves more proof |
 | Bank rules as data, prepared and checked before a run | Searching the documents during a run | The library never changes, so a search would only add time, cost and mistakes. A rule change in a run is read once, and replaces the data for that run only |
@@ -89,6 +89,8 @@ flowchart TD
 
 ## Care with people's money and data
 
+- **Two victims, one suspect:** when money from several cases meets in one account, each Taka that leaves counts for one victim only.
+- **We ask, and don't guess:** payments that only add up to the reported amount are never frozen unless the caller spoke of several, and only one group of payments fits.
 - **Never more than was stolen:** the freezes of a case together can't pass the stolen amount.
 - **Looking for innocence:** earlier dealings, a steady shop or a real agent count against a freeze. An honest shop keeps its money even if the buyer's was stolen (`CN-03`).
 - **A second look:** every new fact triggers a new judgement, and a freeze that turns out to be wrong is lifted.
@@ -109,17 +111,26 @@ flowchart TD
 - The points are our judgement, tested on the Test Runner's problems. Real use would need real outcomes to tune them.
 - We count stolen money as leaving an account first. That never misses a path, but it can follow a harmless payment, which is why every account is judged separately.
 - At a bank that isn't connected we can't see the owner, the balance or older payments, so we are less sure there, and say so.
-- A caller who lies well about a first payment to a stranger can still cause a wrong freeze. The second look and the release path exist for that.
+- **A caller who lies well about a first payment to a stranger can still cause a wrong freeze.** We know how to close this gap, and chose not to: in our practice runs, 8 of 21 freezes (some problems were run twice) rested only on the caller's word, and we judged all of those thefts to be real. Waiting for more proof would have let that money go, and City Notice 2 allows a light check. The receipt says so each time, the officer can correct us, and the release path exists for the honest receiver.
+- We follow at most 14 accounts and 5 steps, the largest amounts first. If money goes further, the case says how much we didn't follow.
+- We hide phone numbers in the text we send to the AI, but we can't hide them inside a scanned picture.
 
-## Tried online
+## Results
 
-On 1 January 2027 the live system worked through three practice problems at the evaluation's speed.
+On 1 January 2027, on the organizers' practice problems. "Wrong" is our own reading of the bank records.
 
-| | |
-|---|---|
-| Cases | 7, all closed |
-| AI calls | 17, none failed, about $0.03 in total |
-| Stopped in the middle of a case | Away for 68 seconds, caught up in 5, and repeated nothing |
+| | Online, the first version | The hardest problem, after our last fixes |
+|---|---|---|
+| Problems | `test-3`, `test-4`, `test-5` | `test-8`, on our own computer |
+| Cases | 7, all closed | 8, all closed |
+| Stolen money frozen | 305,000 of 325,000 Tk | 335,000 of 355,000 Tk |
+| The rest | 20,000 Tk was cash before the victim wrote | The same 20,000 Tk |
+| Wrong freezes | 0 of 6 | 0 of 7 |
+| AI calls | 17, none failed, about $0.03 | 25, none failed, about $0.05 |
+
+Online, we also stopped the engine in the middle of a case. It was away for 68 seconds, caught up in 5, and repeated nothing.
+
+**If a number differs from the Test Runner's dashboard:** it doesn't list a freeze when the bank never answered our request. `GET /freezes/{id}` shows that the freeze is active.
 
 ## Code
 

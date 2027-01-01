@@ -340,3 +340,48 @@ def test_a_question_gets_an_answer_and_no_case(tmp_path):
         await service.crash()
 
     play(story, tmp_path)
+
+
+def test_victims_who_share_a_suspect_never_share_the_same_taka(tmp_path):
+    async def story(path):
+        """Both paid 10,000. Half left, and half is still there. It belongs to the second victim."""
+        city = FakeCity()
+        city.account("BC-1", owner="C-1")
+        city.account("BC-2", owner="C-2")
+        city.account("DW-5", "STUDENT", balance=10000, owner="C-5", usual=5000)
+        city.account("NB-6", "STUDENT", balance=10500, owner="C-6", usual=5000)
+        city.pay("TX-1", -20, "BC-1", "DW-5", 10000)
+        city.pay("TX-2", -19, "BC-2", "DW-5", 10000)
+        city.pay("TX-3", -10, "DW-5", "NB-6", 10000)
+        city.answers = {("MSG-1", "HOW_IT_HAPPENED"): "it was stolen", ("MSG-2", "HOW_IT_HAPPENED"): "it was stolen"}
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB", "NEON", "DOEL")
+        await city.write("MSG-1", "10 hajar stolen", ["BC-1"], "TX-1")
+        await city.write("MSG-2", "10 hajar stolen", ["BC-2"], "TX-2", customer="C-2")
+        await until(lambda: all(city.cases.get(k, {}).get("outcome") for k in ("K-1", "K-2")))
+        assert sorted((f["account_id"], f["amount"]) for f in city.freezes.values()) == [("DW-5", 10000), ("NB-6", 10000)]
+        assert {city.cases[k]["outcome"] for k in ("K-1", "K-2")} == {"RECOVERED"}
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_payments_that_only_add_up_are_never_frozen(tmp_path):
+    async def story(path):
+        city = FakeCity()
+        city.account("BC-1")
+        city.account("NB-7", balance=9000, owner="C-7")
+        city.account("DW-8", balance=9000, owner="C-8")
+        city.pay("TX-1", -90, "BC-1", "NB-7", 3000)
+        city.pay("TX-2", -30, "BC-1", "DW-8", 4500)
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB", "NEON", "DOEL")
+        await city.write("MSG-1", "7,500 taka stolen", ["BC-1"])
+        await until(lambda: any(a["type"] == "ASK_CALLER" for a in city.actions.values()))
+        await asyncio.sleep(1)
+        assert not city.freezes and not any(a["type"] == "REQUEST_FREEZE" for a in city.actions.values())
+        await service.crash()
+
+    play(story, tmp_path)

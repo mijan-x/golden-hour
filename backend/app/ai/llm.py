@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from ..privacy import hide_phones
 from ..storage.db import Database
 from ..storage.models import LlmCall
 from .pages import read_pdfs
@@ -58,7 +59,7 @@ class Llm:
             raise LlmUnavailable("No CEREBRAS_API_KEY is set")
         file_text, images = await asyncio.to_thread(read_pdfs, pdfs or [])
         content = [{"type": "image_url", "image_url": {"url": url}} for url in images]
-        content.append({"type": "text", "text": f"{file_text}\n\n{text}".strip()})
+        content.append({"type": "text", "text": hide_phones(f"{file_text}\n\n{text}".strip())})
         body = {
             "model": self._model, "max_completion_tokens": 2500, "temperature": 0, "reasoning_effort": "none",
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],

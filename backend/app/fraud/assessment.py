@@ -24,6 +24,9 @@ FREEZE_AT = 45
 REPORTED_FREEZE_AT = 38
 INNOCENT_BELOW = 10
 
+# A first payment to a stranger is how these thefts look, but also how an honest first purchase looks
+CALLERS_WORD = {"STORY_UNAUTHORISED", "STORY_DECEIVED", "STORY_REPEATED", "NEW_SENDER"}
+
 QUICK = timedelta(minutes=60)
 RECENT_SIM_CHANGE = timedelta(days=7)
 UNIVERSITY_WORDS = ("university", "college", "semester", "tuition", "বিশ্ববিদ্যালয়", "কলেজ", "সেমিস্টার")
@@ -115,6 +118,8 @@ def assess(node: "Node", context: Context) -> Assessment:
     _judge_identity(result, record, context)
     if not node.is_connected:
         result.unsure.append("This bank isn't connected, so the owner, balance and older transfers are hidden")
+    if result.verdict == "INVOLVED" and {s.code for s in result.signals if s.points > 0} <= CALLERS_WORD:
+        result.unsure.append("So far this rests on the caller's word. Nothing in the account's own records points to theft yet")
     return result
 
 
@@ -154,8 +159,9 @@ def _judge_speed(result: Assessment, node: "Node", handles_strangers: bool) -> N
     if not node.stolen_in:
         return
     arrivals = [parse(flow.at) for flow in node.received.values()]
-    quick = [f for f in node.sent if any(timedelta() <= parse(f.at) - a <= QUICK for a in arrivals)]
-    share = sum(flow.amount for flow in quick) / node.stolen_in
+    # When victims share a suspect, what left for one of them says as much about the account as what left for another
+    quick = [f for f in [*node.sent, *node.others_left] if any(timedelta() <= parse(f.at) - a <= QUICK for a in arrivals)]
+    share = sum(flow.amount for flow in quick) / (node.stolen_in + sum(flow.amount for flow in node.others_left))
     if share >= 0.7:
         result.add("LEFT_QUICKLY", 12 if handles_strangers else 28, f"{share:.0%} of the money left within an hour of arriving")
     elif share >= 0.3:

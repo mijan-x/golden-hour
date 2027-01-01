@@ -45,6 +45,7 @@ class CityClient:
     """Calls for one run. Every run has its own request limit."""
 
     def __init__(self, http: httpx.AsyncClient, run: str):
+        self.one_trace_at_a_time = asyncio.Lock()  # two cases must not count the same money
         self._http, self._run, self._limiter = http, run, RateLimiter(REQUESTS_PER_SECOND)
 
     async def _send(self, method: str, path: str, **options: Any) -> httpx.Response:

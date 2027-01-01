@@ -1,12 +1,17 @@
 """Small checks of the rules, the privacy filter and the plain reader."""
 
+import asyncio
+import io
+import logging
 from datetime import datetime
 
 import pytest
 
 from app.ai.reader import find_amount, read_without_llm
 from app.policy.rules import PolicyBook, is_authorised_issuer
-from app.privacy import hide_phones
+from app.fraud.assessment import Assessment
+from app.fraud.tracer import Tracer
+from app.privacy import HidePhones, hide_phones
 
 ALL = {"TRACE", "ACCOUNT_CHECK", "STATEMENT"}
 
@@ -72,3 +77,37 @@ def test_an_amount_that_nobody_wrote_is_dropped():
     assert _keep_to_the_text({"amount": 2000}, "duibar taka gese", has_files=False)["amount"] is None
     assert _keep_to_the_text({"amount": 2000}, "dui hajar taka", has_files=False)["amount"] == 2000
     assert _keep_to_the_text({"amount": 2000}, "see the receipt", has_files=True)["amount"] == 2000
+
+
+def test_errors_in_the_log_hide_phone_numbers():
+    out = io.StringIO()
+    handler = logging.StreamHandler(out)
+    handler.addFilter(HidePhones())
+    log = logging.getLogger("privacy-test")
+    log.addHandler(handler)
+    try:
+        raise ValueError("bad message: call 01712345678")
+    except ValueError:
+        log.exception("Failed for %s", "01812345678")
+    assert "ValueError" in out.getvalue() and "01712345678" not in out.getvalue() and "01812345678" not in out.getvalue()
+
+
+def test_a_trace_says_when_it_could_not_follow_everything():
+    class City:
+        async def account(self, account):
+            return {"view": "FULL", "balance": 0}
+
+        async def account_transfers(self, account):
+            if account != "BC-2":
+                return []
+            return [{"ref": f"TX-{i}", "at": f"2027-01-01T22:{i:02d}:00+06:00", "amount": 5000, "dir": "OUT", "other": f"NB-{i}", "other_bank": "NEON"} for i in range(10, 30)] + [
+                {"ref": "TX-1", "at": "2027-01-01T22:00:00+06:00", "amount": 100000, "dir": "IN", "other": "BC-1", "other_bank": "BCB"}]
+
+    def suspicious(node, trace):
+        result = Assessment()
+        result.add("TEST", 50, "always suspicious")
+        return result
+
+    stolen = {"ref": "TX-1", "at": "2027-01-01T22:00:00+06:00", "amount": 100000, "from_account": "BC-1", "to_account": "BC-2", "to_bank": "BCB"}
+    trace = asyncio.run(Tracer(City(), suspicious).trace([stolen], {"BC-1"}))
+    assert len(trace.nodes) == 14 and sum(trace.not_followed.values()) == 100000 - 13 * 5000

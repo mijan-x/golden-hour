@@ -22,4 +22,6 @@ def mask_account(account: str) -> str:
 class HidePhones(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         record.msg, record.args = hide_phones(record.getMessage()), ()
+        if record.exc_info:  # an error can quote the message that caused it
+            record.exc_text = hide_phones(logging.Formatter().formatException(record.exc_info))
         return True

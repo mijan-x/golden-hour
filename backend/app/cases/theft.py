@@ -130,10 +130,12 @@ async def find_payments(city, message: Message, readings: list[dict], now) -> di
     nothing = {"payments": [], "owner_writes": True, "how": "", "unsure": []}
     if not amounts:
         return nothing | {"why_not": "The caller gave no transaction id and no amount"}
-    recent = []
+    recent, known = [], set()
     for account in own:
         for t in await city.account_transfers(account):
             is_recent = now - clock.parse(t["at"]) <= SEARCH_BACK
+            if not is_recent and t["dir"] == "OUT":
+                known.add(t.get("other"))
             if t["dir"] == "OUT" and is_recent and t["other_bank"] != "CASH" and t.get("other") not in own:
                 recent.append(t)
     for amount in amounts:
@@ -144,7 +146,8 @@ async def find_payments(city, message: Message, readings: list[dict], now) -> di
                 return {"payments": [await city.transfer(near[0]["ref"])], "owner_writes": True, "how": how, "unsure": unsure, "why_not": ""}
             if len(near) > 1:
                 return nothing | {"why_not": f"{len(near)} recent payments fit {amount:,} Tk"}
-        if several := _adding_up_to(recent[:12], amount):
+        several = _only_group([t for t in recent if t.get("other") not in known], amount) if any((r.get("payment_count") or 0) > 1 for r in told) else []
+        if several:
             unsure = ["We matched the payments by their total, because the caller gave no transaction id"]
             found = [await city.transfer(t["ref"]) for t in several]
             return {"payments": found, "owner_writes": True, "how": "Several recent payments add up to the amount", "unsure": unsure, "why_not": ""}
@@ -173,6 +176,16 @@ async def _other_stolen_payments(city, named: list[dict], amounts: list[int], co
     if not chosen and count > len(named):
         chosen = candidates[:count - len(named)]
     return [await city.transfer(t["ref"]) for t in chosen]
+
+
+def _only_group(transfers: list[dict], amount: int) -> list[dict]:
+    """Payments close in time that make up the amount, if only one group does. Otherwise we ask, and never guess."""
+    groups = [
+        group for size in range(2, 5) for group in combinations(transfers[:12], size)
+        if abs(sum(t["amount"] for t in group) - amount) <= 0.02 * amount
+        and max(clock.parse(t["at"]) for t in group) - min(clock.parse(t["at"]) for t in group) <= SPLIT_WINDOW
+    ]
+    return list(groups[0]) if len(groups) == 1 else []
 
 
 def _adding_up_to(transfers: list[dict], amount: int) -> list[dict]:
@@ -249,6 +262,11 @@ def _story_repeated(work: Work, message: Message) -> bool:
 
 
 async def _follow_the_money(work: Work, stolen: list[dict]) -> Trace:
+    async with work.city.one_trace_at_a_time:
+        return await _trace(work, stolen)
+
+
+async def _trace(work: Work, stolen: list[dict]) -> Trace:
     message = (await work.messages())[0]
     story, now, policy = _story(work, message), work.now, work.policy
     repeated = _story_repeated(work, message)
@@ -272,7 +290,7 @@ async def _follow_the_money(work: Work, stolen: list[dict]) -> Trace:
     held: dict[str, int] = {}
     for freeze in actions.holding(await work.freezes()):
         held[freeze.account_id] = held.get(freeze.account_id, 0) + freeze.amount
-    trace = await Tracer(work.city, judge, held).trace(stolen, set(message.customer["accounts"]))
+    trace = await Tracer(work.city, judge, held, await _claimed_by_other_cases(work)).trace(stolen, set(message.customer["accounts"]))
     for node in trace.nodes.values():
         work.involve(node.bank)
         receipt = node.assessment.receipt()
@@ -285,10 +303,28 @@ async def _follow_the_money(work: Work, stolen: list[dict]) -> Trace:
             node.account, "ASSESSMENT", titles[receipt["verdict"]], account=node.account, **receipt,
             account_type=node.record.get("type", ""), evidence=[*node.received, node.account], stolen_money_received=node.stolen_in, still_there=node.remaining,
         )
+    if trace.not_followed:
+        work.note_once(
+            "limit", "PROBLEM", f"The money spread too far to follow all of it. We didn't follow {sum(trace.not_followed.values()):,} Tk",
+            evidence=sorted(trace.not_followed), unsure=["The map is not complete"],
+        )
     work.remember("map", _map(trace))
     await link_cases(work)
     await work.save()
     return trace
+
+
+async def _claimed_by_other_cases(work: Work) -> dict[str, int]:
+    """Victims can share a suspect. Each Taka that left belongs to one of them: the one whose case counted it first."""
+    others = await work.session.scalars(
+        select(Case).where(Case.run_id == work.run.id, Case.kind == "THEFT", Case.id != work.case.id),
+        execution_options={"populate_existing": True},
+    )
+    claimed: dict[str, int] = {}
+    for case in others:
+        for flow in case.facts.get("map", {}).get("flows", []) if case.outcome != "DUPLICATE" else []:
+            claimed[flow["ref"]] = claimed.get(flow["ref"], 0) + flow["amount"]
+    return claimed
 
 
 def _map(trace: Trace) -> dict:
@@ -299,6 +335,7 @@ def _map(trace: Trace) -> dict:
             for n in trace.nodes.values()
         },
         "cashed_out": trace.cashed_out,
+        "not_followed": sum(trace.not_followed.values()),
     }
 
 

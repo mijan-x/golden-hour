@@ -42,6 +42,7 @@ class Node:
     sent: list[Flow] = field(default_factory=list)
     record: dict = field(default_factory=dict)
     transfers: list[dict] = field(default_factory=list)
+    others_left: list[Flow] = field(default_factory=list)  # other victims' money that passed through
     assessment: Assessment | None = None
 
     @property
@@ -66,6 +67,7 @@ class Trace:
     stolen: int
     victim_accounts: set[str]
     nodes: dict[str, Node] = field(default_factory=dict)
+    not_followed: dict[str, int] = field(default_factory=dict)  # transfers past our limits, and the stolen part of each
 
     @property
     def cashed_out(self) -> int:
@@ -82,9 +84,12 @@ Assess = Callable[[Node, "Trace"], Assessment]
 
 
 class Tracer:
-    def __init__(self, city: CityClient, assess: Assess | None, held: dict[str, int] | None = None):
-        """`held` is the money we already froze in each account. It can't leave, so what leaves later is other money."""
-        self._city, self._assess, self._held = city, assess, held or {}
+    def __init__(self, city: CityClient, assess: Assess | None, held: dict[str, int] | None = None, claimed: dict[str, int] | None = None):
+        """`held` is the money we already froze in each account. It can't leave, so what leaves later is other money.
+
+        `claimed` is how much of each transfer other cases already count as their victims' money.
+        """
+        self._city, self._assess, self._held, self._claimed = city, assess, held or {}, claimed or {}
 
     async def trace(self, stolen_transfers: list[dict], own_accounts: set[str]) -> Trace:
         result = Trace(sum(t["amount"] for t in stolen_transfers), set(own_accounts))
@@ -103,10 +108,14 @@ class Tracer:
                 node.transfers = await self._city.account_transfers(node.account)
             node.sent = await self.stolen_outflows(node)
             node.assessment = self._assess(node, result)
-            if node.assessment.is_innocent or node.depth >= MAX_DEPTH:
+            if node.assessment.is_innocent:
                 continue
-            for flow in node.sent:
-                if flow.to_account != CASH and flow.to_account not in result.victim_accounts:
+            for flow in sorted(node.sent, key=lambda f: -f.amount):  # the largest first, in case we reach a limit
+                if flow.to_account == CASH or flow.to_account in result.victim_accounts:
+                    continue
+                if node.depth >= MAX_DEPTH:
+                    result.not_followed[flow.ref] = flow.amount
+                else:
                     self._receive(result, queue, flow, node.depth + 1)
         return result
 
@@ -117,6 +126,7 @@ class Tracer:
         node = result.nodes.get(flow.to_account)
         if node is None:
             if len(result.nodes) >= MAX_ACCOUNTS:
+                result.not_followed[flow.ref] = flow.amount
                 return
             node = result.nodes[flow.to_account] = Node(flow.to_account, flow.to_bank, depth)
         known = node.received.get(flow.ref)
@@ -135,6 +145,7 @@ class Tracer:
         first = min(parse(flow.at) for flow in node.received.values())
         flows, pool, can_leave = [], 0, node.stolen_in - self._held.get(node.account, 0)
         own_money, familiar = self._before_the_theft(node, first)
+        node.others_left = []
         for transfer in sorted(node.transfers, key=lambda t: (parse(t["at"]), t["dir"] == "OUT")):
             if parse(transfer["at"]) < first:
                 continue
@@ -142,8 +153,12 @@ class Tracer:
                 pool += arrivals.get(transfer["ref"], 0)
             elif transfer["amount"] <= EVERYDAY * node.stolen_in and transfer.get("other") in familiar and transfer["amount"] <= own_money:
                 own_money -= transfer["amount"]
-            elif pool > 0 and can_leave > 0:
-                taken = min(pool, can_leave, transfer["amount"])
+                continue
+            claimed = min(self._claimed.get(transfer["ref"], 0), transfer["amount"])
+            if claimed and transfer["dir"] == "OUT":
+                node.others_left.append(Flow(transfer["ref"], transfer["at"], claimed, node.account, "", ""))
+            if transfer["dir"] == "OUT" and pool > 0 and can_leave > 0 and transfer["amount"] > claimed:
+                taken = min(pool, can_leave, transfer["amount"] - claimed)
                 pool, can_leave = pool - taken, can_leave - taken
                 to_account, to_bank = await self._destination(transfer)
                 flows.append(Flow(transfer["ref"], transfer["at"], taken, node.account, to_account, to_bank))
