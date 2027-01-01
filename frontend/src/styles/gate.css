@@ -1,0 +1,95 @@
+/* Sign-in, sign-up and waiting: one glass card in front of the sunset.
+   The colours live here because this screen stands apart from the other pages. */
+.gate { --gold: #ffcb66; --coral: #ff7d5e; --px: 0; --py: 0; --mx: 50%; --my: -40px; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 100vh; padding: 28px 16px; color: #fffaff; background: #4b1760; isolation: isolate; }
+
+/* The picture. Each sheet moves with the mouse by its own depth, in pixels. */
+.dusk { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: #ff6088; }
+.dusk-paints { position: absolute; width: 0; height: 0; }
+.dusk-layer { position: absolute; inset: -2.200%; width: 104.400%; height: 104.400%; transform: translate3d(calc(var(--px) * var(--depth) * -1px), calc(var(--py) * var(--depth) * -0.350px), 0); transition: transform .5s cubic-bezier(.2, .7, .2, 1); will-change: transform; }
+.dusk-clouds { animation: drift 90s ease-in-out infinite alternate; }
+.dusk-rays { animation: breathe 9s ease-in-out infinite alternate; }
+.dusk-sway { transform-origin: 8% 100%; animation: sway 8s ease-in-out infinite alternate; }
+.dusk-sway-right { transform-origin: 92% 100%; animation-duration: 9.500s; animation-direction: alternate-reverse; }
+@keyframes drift { from { translate: -4% 0; } to { translate: 4% 0; } }
+@keyframes breathe { from { opacity: .45; } to { opacity: 1; } }
+@keyframes sway { from { rotate: -.350deg; } to { rotate: .450deg; } }
+
+.city-near .tower-body { fill: url(#tower-near); }
+.city-near .tower-roof { fill: #7c1d74; }
+.city-near .tower-unlit { fill: #ffb2b8; opacity: .2; }
+.city-near .tower-floors { fill: #4d0f58; opacity: .32; }
+.city-near .tower-shade { fill: #3c0a52; opacity: .36; }
+.city-near .tower-lit { fill: #ffe3a6; opacity: .92; }
+.city-near .tower-rim { fill: #ffdcb8; opacity: .8; }
+.city-far .tower-body { fill: url(#tower-far); }
+.city-far .tower-roof { fill: #dd5a90; }
+.city-far .tower-unlit { fill: #fff; opacity: .1; }
+.city-far .tower-floors { fill: #a8316f; opacity: .14; }
+.city-far .tower-shade { fill: #b03579; opacity: .2; }
+.city-far .tower-lit { fill: #fff0c8; opacity: .55; }
+.city-far .tower-rim { fill: #ffe9cf; opacity: .5; }
+.tower-beacon { fill: #ff3b4e; animation: beacon 2.600s ease-in-out infinite; }
+@keyframes beacon { 0%, 55%, 100% { opacity: .15; } 20% { opacity: 1; } }
+
+/* Nearer palms are darker, farther ones fade into the evening air. */
+.palm-front .palm-back { fill: #571463; }
+.palm-front .palm-trunk, .palm-front .palm-crown { fill: url(#dusk-near); }
+.palm-front .palm-light { fill: #c2487f; opacity: .75; }
+.palm-middle .palm-back { fill: #842377; }
+.palm-middle .palm-trunk, .palm-middle .palm-crown { fill: #5f166a; }
+.palm-middle .palm-light { fill: #d5608a; opacity: .7; }
+.palm-rings { fill: none; stroke: #1f0433; stroke-width: 1.600; opacity: .4; }
+.dusk-shadow { filter: brightness(0) blur(5px); opacity: .34; }
+
+.dust { position: absolute; border-radius: 50%; background: #fff1cf; box-shadow: 0 0 7px 2px #ffd99a99; opacity: 0; animation: dust linear infinite; }
+@keyframes dust { 0% { opacity: 0; transform: translate(0, 0); } 20% { opacity: .75; } 75% { opacity: .5; } 100% { opacity: 0; transform: translate(46px, -130px); } }
+
+/* The glass card */
+.gate-form { position: relative; display: grid; gap: 18px; align-self: center; justify-self: center; width: min(420px, 100%); padding: 32px 34px; border-radius: 26px;
+  background: radial-gradient(320px circle at var(--mx) var(--my), #ffd9a82e, transparent 70%), linear-gradient(165deg, #5a2a7ab8, #2a0a4acc 55%, #200640d9);
+  backdrop-filter: blur(22px) saturate(1.500); box-shadow: inset 0 1px 0 #ffffff5c, inset 0 0 34px #ffc9a014, 0 2px 5px #2a06424d, 0 16px 36px #2a06424d, 0 44px 80px -18px #2a064299;
+  animation: arrive .9s cubic-bezier(.2, .8, .2, 1) backwards; }
+.gate-form::before { content: ''; position: absolute; inset: 0; padding: 1.400px; border-radius: inherit; pointer-events: none; background: linear-gradient(150deg, #ffe6b0, #ffcb6666 26%, #ffffff26 52%, #ffb36b40 76%, #ffd88c); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+@keyframes arrive { from { opacity: 0; transform: translateY(26px) scale(.975); } }
+.gate-form > * { animation: settle .7s cubic-bezier(.2, .8, .2, 1) backwards; }
+.gate-form > :nth-child(2) { animation-delay: .12s; }
+.gate-form > :nth-child(3) { animation-delay: .2s; }
+.gate-form > :nth-child(n + 4) { animation-delay: .3s; }
+@keyframes settle { from { opacity: 0; transform: translateY(12px); } }
+
+.gate-name { margin: 0; font: italic 700 56px/1.08 'Barlow Condensed', 'Noto Sans Bengali', sans-serif; text-align: center; color: transparent; background: linear-gradient(180deg, #fff3cf 12%, #ffcb66 52%, #ff9f5e 96%) text; filter: drop-shadow(0 2px 10px #2a064299); }
+.gate-form h1 { font-size: 22px; font-weight: 600; line-height: 1.3; text-align: center; }
+.gate-form form { display: grid; gap: 16px; }
+.gate-form > p:last-child { text-align: center; }
+.gate-form a { color: #ffdc94; text-decoration-color: #ffdc9480; transition: text-decoration-color .2s; }
+.gate-form a:hover { text-decoration-color: currentColor; }
+
+.gate-field { display: grid; gap: 7px; }
+.gate-field label { font-weight: 600; font-size: 16px; transition: color .2s; }
+.gate-field:focus-within label { color: #ffdc94; }
+.gate-input { position: relative; display: flex; align-items: center; border: 1px solid #d9b8ee80; border-radius: 12px; background: #1a0633b0; box-shadow: inset 0 2px 8px #12022680; transition: border-color .2s, box-shadow .25s, background .2s; }
+.gate-input:hover { border-color: #f0d2ffb3; }
+.gate-input:focus-within { border-color: var(--gold); background: #1a0633d9; box-shadow: inset 0 2px 8px #12022680, 0 0 0 4px #ffcb6633, 0 6px 22px #ffb35a33; }
+.gate-input > .icon { margin-left: 14px; color: #cfb1e6; transition: color .2s, transform .25s; }
+.gate-input:focus-within > .icon { color: var(--gold); transform: scale(1.080); }
+.gate-input input, .gate-input select { flex: 1; width: 100%; min-width: 0; min-height: 48px; padding: 9px 14px 9px 12px; border: 0; border-radius: 12px; outline: none; background: none; color: #fffaff; font-size: 17px; }
+.gate-input option { color: #fffaff; background: #1a0633; }
+.gate-input input:autofill { -webkit-text-fill-color: #fffaff; transition: background-color 99999s; }
+.gate-eye { display: grid; place-content: center; width: 44px; height: 44px; margin-right: 3px; border: 0; border-radius: 10px; background: none; color: #cfb1e6; cursor: pointer; transition: color .2s, transform .15s; }
+.gate-eye:hover, .gate-eye-on { color: var(--gold); }
+.gate-eye:active { transform: scale(.88); }
+
+.gate-form .button { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; margin-top: 4px; font-size: 18px; font-weight: 700; color: #2a0b33; border: 0; border-radius: 12px; background: linear-gradient(100deg, #ffd27a, #ffb25a 45%, var(--coral)); box-shadow: inset 0 1px 0 #fff3d9cc, 0 8px 24px #ff8f5e59; transition: transform .2s cubic-bezier(.2, .8, .2, 1), box-shadow .25s; }
+.gate-form .button::after { content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 36%, #ffffff8c 50%, transparent 64%); transform: translateX(-110%); }
+.gate-form .button:hover { background: linear-gradient(100deg, #ffd27a, #ffb25a 45%, var(--coral)); transform: translateY(-2px); box-shadow: inset 0 1px 0 #fff3d9cc, 0 14px 34px #ff8f5e80; }
+.gate-form .button:hover::after { transform: translateX(110%); transition: transform .8s ease-out; }
+.gate-form .button:active { transform: translateY(0) scale(.985); }
+.gate-form .button:disabled { opacity: 1; }
+.gate-form .button-busy::before { content: ''; width: 18px; height: 18px; border: 3px solid #2a0b3340; border-top-color: #2a0b33; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { rotate: 1turn; } }
+.gate-form .button-quiet, .gate-form .button-quiet:hover { color: #fffaff; background: #ffffff1f; box-shadow: inset 0 1px 0 #ffffff40; }
+.gate-form .note { padding: 11px 14px; color: #ffe1e6; background: #7a1238cc; border: 1px solid #ff8fa3; border-radius: 12px; animation: shake .45s ease-out; }
+@keyframes shake { 20% { transform: translateX(-7px); } 45% { transform: translateX(6px); } 70% { transform: translateX(-3px); } }
+
+@media (max-width: 600px) { .gate-form { padding: 26px 20px; } .gate-name { font-size: 48px; } }
+@media (prefers-reduced-motion: reduce) { .gate *, .gate *::before, .gate *::after { animation: none !important; transition: none !important; } .dust { opacity: .5; } }
