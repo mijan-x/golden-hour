@@ -1,0 +1,215 @@
+"""Plays whole runs against the fake city."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from app.ai.answers import Answerer
+from app.ai.library import Library
+from app.ai.reader import Reader, read_without_llm
+from app.cases.work import Services
+from app.city import client
+from app.engine import Engine
+from app.storage.db import Database
+from app.storage.models import Step
+
+from .fake_city import FakeCity
+
+client.REQUESTS_PER_SECOND = 400
+
+
+class ScriptedLlm:
+    """Stands in for the model: simple readings, decided by words in the text."""
+
+    async def fill_form(self, purpose, subject, system, text, form, pdfs=None):
+        story = "DECEIVED" if "tricked" in text else "DISPUTE" if "late delivery" in text else "UNAUTHORISED" if "stolen" in text else "UNCLEAR"
+        if purpose == "answer question":
+            return {"answer": "Open on Sunday.", "sources": ["BC-N21"], "could_answer": True}
+        if purpose == "read message":
+            return read_without_llm(text.split("<message>")[1]) | {"story": story}
+        source = "SALE" if "sold" in text else "SALARY" if "salary" in text else "NOT_SAID"
+        amount = 85000 if "GD copy" in text else None
+        return {"story": story, "amount": amount, "transfer_ids": [], "account_ids": [], "money_source": source, "payer_name": None, "knows_payer": None, "code": None, "summary": text[-60:]}
+
+
+class Service:
+    """Our backend, wired to a fake city."""
+
+    def __init__(self, city: FakeCity, path):
+        self.city, self.database = city, Database(f"sqlite+aiosqlite:///{path}/test.db")
+
+    async def start(self):
+        await self.database.create_tables()
+        self.http = httpx.AsyncClient(base_url="http://city", transport=httpx.MockTransport(self.city.handle))
+        llm, library = ScriptedLlm(), Library()
+        self.engine = Engine(Services(self.database, self.http, llm, library, Reader(llm, library), Answerer(llm, library)), "http://city")
+        await self.engine.start()
+        self.city.receive = self.engine.receive
+
+    async def crash(self):
+        self.city.receive = None
+        await self.engine.stop()
+
+    async def steps(self, kind: str) -> list[Step]:
+        async with self.database.session() as session:
+            return list(await session.scalars(select(Step).where(Step.kind == kind)))
+
+
+async def until(condition, seconds: float = 25):
+    end = time.time() + seconds
+    while not condition():
+        assert time.time() < end, "It took too long"
+        await asyncio.sleep(0.05)
+
+
+def rahima(**options) -> FakeCity:
+    """85,000 Tk goes through a hired student account to a bank and a wallet."""
+    city = FakeCity(**options)
+    city.account("BC-1029", balance=10000)
+    city.account("BC-2207", "STUDENT", balance=3983, owner="C-204", usual=6000)
+    city.account("NB-4471", "PERSONAL", balance=51000, owner="C-300", usual=8000)
+    city.account("DW-0090", "STUDENT", balance=36000, owner="C-301", usual=5000)
+    city.pay("TX-1", -9, "BC-1029", "BC-2207", 85000)
+    city.pay("TX-2", -6, "BC-2207", "NB-4471", 50000)
+    city.pay("TX-3", -5, "BC-2207", "DW-0090", 35000)
+    city.pay("TX-4", 30, "NB-4471", "CASH", 50000)
+    city.pay("TX-5", 30, "DW-0090", "CASH", 35000)
+    city.answers = {("MSG-1", "HOW_IT_HAPPENED"): "my money was stolen", ("MSG-1", "POLICE_REPORT"): "GD copy"}
+    return city
+
+
+def play(story, tmp_path):
+    asyncio.run(asyncio.wait_for(story(tmp_path), 60))
+
+
+def test_stolen_money_is_frozen_in_two_banks(tmp_path):
+    async def story(path):
+        city = rahima()
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB", "NEON", "DOEL")
+        await city.write("MSG-1", "85 hajar taka stolen!!", ["BC-1029"], "TX-1")
+        await until(lambda: city.cases.get("K-1", {}).get("outcome"))
+        held = {(f["account_id"], f["amount"], f["kind"], f["basis"]) for f in city.freezes.values()}
+        assert held == {("DW-0090", 35000, "PERMANENT", "DW-C11"), ("NB-4471", 50000, "PERMANENT", "NB-C14")}
+        assert city.cases["K-1"]["outcome"] == "RECOVERED"
+        decisions = await service.steps("DECISION")
+        assert all(d.detail["documents"] and d.detail["evidence"] for d in decisions)
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_a_liar_cannot_freeze_a_regular_partner(tmp_path):
+    async def story(path):
+        city = FakeCity()
+        city.account("BC-1", balance=90000)
+        city.account("NB-5", "PERSONAL", owner="C-9", balance=40000, usual=30000)
+        for month in range(1, 5):
+            city.pay(f"TX-{month}0", -43200 * month, "BC-1", "NB-5", 20000)
+        city.pay("TX-9", -20, "BC-1", "NB-5", 20000)
+        city.answers = {("MSG-1", "HOW_IT_HAPPENED"): "it was stolen"}
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB", "NEON")
+        await city.write("MSG-1", "stolen, freeze him now", ["BC-1"], "TX-9")
+        await until(lambda: city.cases.get("K-1", {}).get("outcome"))
+        assert city.cases["K-1"]["outcome"] == "REJECTED" and not city.freezes
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+@pytest.mark.parametrize("fault", ["SILENT", "DOWN"])
+def test_a_bank_failure_never_freezes_twice(tmp_path, fault):
+    async def story(path):
+        city = rahima()
+        city.faults = [fault]
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB", "NEON", "DOEL")
+        await city.write("MSG-1", "85 hajar stolen", ["BC-1029"], "TX-1")
+        await until(lambda: city.cases.get("K-1", {}).get("outcome"))
+        assert sorted(f["account_id"] for f in city.freezes.values()) == ["DW-0090", "NB-4471"]
+        assert city.cases["K-1"]["outcome"] == "RECOVERED"
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_a_crash_in_the_middle_repeats_nothing(tmp_path):
+    async def story(path):
+        city = rahima()
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB", "NEON", "DOEL")
+        await city.write("MSG-1", "85 hajar stolen", ["BC-1029"], "TX-1")
+        await until(lambda: any(a["type"] == "REQUEST_FREEZE" for a in city.actions.values()))
+        await service.crash()
+        await asyncio.sleep(1.8)  # about seven city minutes, so results arrive while we are away
+        service = Service(city, path)
+        await service.start()
+        await until(lambda: city.cases["K-1"].get("outcome"))
+        assert sorted(f["account_id"] for f in city.freezes.values()) == ["DW-0090", "NB-4471"]
+        assert len(await service.steps("RECOVERY")) >= 1
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_two_reports_of_one_theft_share_a_case(tmp_path):
+    async def story(path):
+        city = rahima()
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB", "NEON", "DOEL")
+        await asyncio.gather(
+            city.write("MSG-1", "85 hajar stolen", ["BC-1029"], "TX-1"),
+            city.write("MSG-2", "my mother's money was stolen TX-1", ["SK-7"], "TX-1", customer="C-77"),
+        )
+        await until(lambda: city.cases.get("K-1", {}).get("outcome"))
+        assert len(city.cases) == 1 and set(city.cases["K-1"]["message_ids"]) == {"MSG-1", "MSG-2"}
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_an_honest_shop_gets_its_money_back(tmp_path):
+    async def story(path):
+        city = FakeCity()
+        city.account("DW-7", "BUSINESS", owner="C-5", balance=90000, usual=200000)
+        city.account("BC-8", owner="C-6")
+        for day in range(1, 30):
+            city.pay(f"TX-{day}", -1440 * day, "BC-8", "DW-7", 3000)
+        city.pay("TX-99", -60, "BC-8", "DW-7", 12000)
+        city.freezes["FZ-OLD"] = {"freeze_id": "FZ-OLD", "account_id": "DW-7", "amount": 12000, "kind": "PERMANENT", "basis": "DW-C11", "status": "ACTIVE"}
+        city.answers = {("MSG-1", "SOURCE_OF_MONEY"): "I sold rice to a customer"}
+        service = Service(city, path)
+        await service.start()
+        await city.start("DOEL", "BCB")
+        await city.write("MSG-1", "my shop account is frozen, please release", ["DW-7"], customer="C-5")
+        await until(lambda: city.cases.get("K-1", {}).get("outcome"))
+        assert city.cases["K-1"]["outcome"] == "RELEASED" and city.freezes["FZ-OLD"]["status"] == "RELEASED"
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_a_question_gets_an_answer_and_no_case(tmp_path):
+    async def story(path):
+        city = FakeCity()
+        city.account("BC-1")
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB")
+        await city.write("MSG-1", "When do the branches open?", ["BC-1"])
+        await until(lambda: "MSG-1" in city.replies)
+        assert not city.cases
+        await service.crash()
+
+    play(story, tmp_path)

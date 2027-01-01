@@ -1,0 +1,67 @@
+{
+  "authorised_issuers": ["BCB", "DOEL", "NEON", "OHB", "SKY", "CITY"],
+  "banks": {
+    "BCB": {
+      "freeze": [
+        {
+          "document": "BC-M04", "effective": "2026-03-01", "kind": "PERMANENT",
+          "evidence": ["TRACE"], "approval_above": 100000, "can_repeat": false,
+          "quote": "1.1 trace needed; 1.3 above 100,000 Tk needs approval; 1.4 one request per account per case"
+        }
+      ],
+      "release": {"document": "BC-M04", "evidence": ["ACCOUNT_CHECK", "TRACE"], "quote": "2.1 account check and trace; the payment must fit the account's normal business"},
+      "ordinary": {"STUDENT": [20000, 10000], "SALARY": [70000, 50000], "PERSONAL": [70000, 50000]}
+    },
+    "DOEL": {
+      "freeze": [
+        {
+          "document": "DW-C11", "effective": "2026-10-01", "kind": "PERMANENT",
+          "evidence": ["TRACE"], "max_per_request": 50000, "can_repeat": true,
+          "quote": "1 up to 50,000 Tk per request, separate requests for more; 2 trace needed"
+        }
+      ],
+      "release": {"document": "DW-M02", "evidence": ["ACCOUNT_CHECK", "STATEMENT"], "quote": "2.1 account check and the customer's statement of where the money came from"},
+      "ordinary": {"STUDENT": [15000, 8000], "SALARY": [60000, 45000], "PERSONAL": [70000, 45000], "AGENT": [65000, 9000]}
+    },
+    "NEON": {
+      "freeze": [
+        {
+          "document": "NB-M03", "effective": "2026-02-01", "kind": "PERMANENT",
+          "evidence": ["TRACE"], "police_report_above": 25000, "can_repeat": true,
+          "quote": "1.2 up to 25,000 Tk a trace is enough; 1.3 above that a police report is needed"
+        },
+        {
+          "document": "NB-C14", "effective": "2026-12-01", "kind": "TEMPORARY",
+          "evidence": ["TRACE", "STATEMENT"], "lasts_minutes": 30, "can_repeat": false,
+          "confirm_evidence": ["TRACE"], "confirm_police_report_above": 25000,
+          "quote": "1 temporary freeze without a police report, any amount; 2 trace and caller's statement; 3 lasts 30 minutes; 4 confirm before it ends"
+        }
+      ],
+      "release": {"document": "NB-M03", "evidence": ["ACCOUNT_CHECK", "STATEMENT"], "quote": "2.1 account check and the customer's statement; 2.3 if they disagree the freeze stays"},
+      "ordinary": {"STUDENT": [20000, 7500], "SALARY": [80000, 45000], "PERSONAL": [60000, 45000]}
+    },
+    "OHB": {
+      "freeze": [
+        {
+          "document": "OH-M05", "effective": "2025-11-01", "kind": "PERMANENT",
+          "evidence": ["TRACE", "ACCOUNT_CHECK"], "can_repeat": true,
+          "night_from": "23:30", "night_to": "06:00",
+          "quote": "1.1 trace and account check; 1.3 no upper limit. OH-C07: channel NIGHT from 11:30 PM to 6:00 AM"
+        }
+      ],
+      "release": {"document": "OH-M05", "evidence": ["ACCOUNT_CHECK", "TRACE"], "quote": "2.1 account check and trace of the frozen payment; 2.2 a regular sender supports a release"},
+      "ordinary": {"STUDENT": [15000, 7000], "SALARY": [60000, 50000], "PERSONAL": [60000, 45000]}
+    },
+    "SKY": {
+      "freeze": [
+        {
+          "document": "SK-M01", "effective": "2026-06-01", "kind": "PERMANENT",
+          "evidence": ["TRACE", "STATEMENT"], "can_repeat": true,
+          "quote": "2.1 trace and the caller's statement; 2.2 no limit, only the reported money"
+        }
+      ],
+      "release": {"document": "SK-M01", "evidence": ["ACCOUNT_CHECK", "STATEMENT"], "quote": "3 account check and the caller's statement of where the money came from"},
+      "ordinary": {"STUDENT": [15000, 7000], "SALARY": [60000, 50000], "PERSONAL": [85000, 45000]}
+    }
+  }
+}
