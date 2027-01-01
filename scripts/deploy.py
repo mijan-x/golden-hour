@@ -70,7 +70,8 @@ def deploy() -> None:
     run("git", "add", ".", check=True)
     if run("git", "diff", "--cached", "--quiet").returncode:
         run("git", "commit", "-q", "-m", "Deploy the backend with one command", check=True)
-    run("git", "push", check=True)
+    if run("git", "push").returncode:
+        sys.exit("GitHub has newer code from a teammate. Run: git pull --rebase. Then run this again.")
     if run(*VERCEL, "deploy", "--environment", "production", "--yes").returncode:
         sys.exit("The deployment failed. The reason is above.")
 

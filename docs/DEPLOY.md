@@ -45,12 +45,17 @@ Run `.venv/bin/python scripts/connect_city.py https://THE-ADDRESS-IT-PRINTS`. In
 
 ## 5. Stop and restart the backend
 
-In the dashboard: **Daemons > engine > Scale**, set 0 to stop, and 1 to start again. Or:
+From the repository folder, signed in with `npx vercel login`:
 
 ```bash
-npx vercel daemons scale engine sin1=0    # stop
-npx vercel daemons scale engine sin1=1    # start
+npx vercel daemons scale engine sin1=0       # stop
+npx vercel daemons scale engine --reset      # start again
+npx vercel daemons inspect engine            # is it ready?
 ```
+
+**Always start it again.** A stopped engine stays stopped, even after a new deployment, until you run the second command. The same switch is in the dashboard under **Daemons > engine > Scale**.
+
+We tried this online on 1 January 2027, in the middle of `test-4`, just after two freezes worth 165,000 Tk were sent and before any bank had answered. The engine was away for 68 seconds. Five seconds after it came back, it had worked through everything that had waited, both freezes were in place, and nothing was sent twice.
 
 After a restart, the admin panel shows how long the engine was away and what it caught up on.
 

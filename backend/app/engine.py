@@ -155,11 +155,14 @@ class RunWorker:
             away = time.time() - (run.last_seen or time.time())
             state = await self._city.run()
             clock.set_clock(run, state["at"])
-            missed = await self._fetch_missed(session)
+            await self._fetch_missed(session)
+            await session.flush()
+            # Most of these came to the event API, which kept saving them while the engine was away
+            waiting = await session.scalar(select(func.count(Event.id)).where(Event.run_id == run.id, Event.processed_at.is_(None)))
             cases = await session.scalar(select(func.count(Case.id)).where(Case.run_id == run.id, Case.status != "CLOSED"))
             record(
-                session, run, "RECOVERY", f"Back after {away:.0f} seconds away. Caught up on {missed} missed events and resumed {cases} open cases",
-                seconds_away=round(away), missed_events=missed, open_cases=cases,
+                session, run, "RECOVERY", f"Back after {away:.0f} seconds away. Caught up on {waiting} waiting events and resumed {cases} open cases",
+                seconds_away=round(away), missed_events=waiting, open_cases=cases,
             )
             await session.commit()
 
@@ -168,7 +171,7 @@ class RunWorker:
             await self._fetch_missed(session)
             await session.commit()
 
-    async def _fetch_missed(self, session: AsyncSession) -> int:
+    async def _fetch_missed(self, session: AsyncSession) -> None:
         """Ask for everything after the last event before the first gap."""
         have = list(await session.scalars(select(Event.n).where(Event.run_id == self._run_id).order_by(Event.n)))
         last = have[0] - 1 if have and have[0] <= 1 else 0
@@ -177,7 +180,9 @@ class RunWorker:
                 break
             last = n
         events = await self._city.inbox(last)
-        return sum([await save_event(session, self._run_id, event) for event in events if event["n"] not in have])
+        for event in events:
+            if event["n"] not in have:
+                await save_event(session, self._run_id, event)
 
     async def _take_events(self) -> bool:
         """Start work on new events, in order. Returns False when the run is over."""

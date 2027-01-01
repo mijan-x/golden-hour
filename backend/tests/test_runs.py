@@ -181,6 +181,8 @@ def test_events_are_kept_while_the_engine_is_stopped(tmp_path):
         assert not city.cases
         await service.start()
         await until(lambda: city.cases.get("K-1", {}).get("outcome") == "RECOVERED")
+        recovery = (await service.steps("RECOVERY"))[-1]
+        assert recovery.detail["missed_events"] >= 1  # the message that waited
         await service.crash()
 
     play(story, tmp_path)
