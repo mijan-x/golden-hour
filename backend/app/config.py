@@ -17,15 +17,18 @@ class Settings:
     city_url: str
     city_key: str
     database_url: str
-    anthropic_key: str
+    run_engine: bool
+    cerebras_key: str
     model: str
+    admin_email: str
+    admin_password: str
 
 
 def _async_url(url: str) -> str:
-    """Hosting providers give postgres:// URLs. SQLAlchemy needs the async driver."""
+    """Supabase gives postgresql:// URLs. SQLAlchemy needs the async driver in the name."""
     for prefix in ("postgres://", "postgresql://"):
         if url.startswith(prefix):
-            return "postgresql+asyncpg://" + url.removeprefix(prefix).replace("sslmode=", "ssl=")
+            return "postgresql+psycopg://" + url.removeprefix(prefix)
     return url
 
 
@@ -36,7 +39,11 @@ def settings() -> Settings:
     return Settings(
         city_url=os.environ.get("CITY_URL", "http://localhost:12027").rstrip("/"),
         city_key=os.environ.get("CITY_KEY", ""),
-        database_url=_async_url(os.environ.get("DATABASE_URL", "") or default_database),
-        anthropic_key=os.environ.get("ANTHROPIC_API_KEY", ""),
-        model=os.environ.get("LLM_MODEL", "claude-haiku-5-5"),
+        database_url=_async_url(os.environ.get("DATABASE_URL", "").strip() or default_database),
+        # On Vercel the engine is a daemon of its own. On a laptop one process does both.
+        run_engine=os.environ.get("RUN_ENGINE", "0" if os.environ.get("VERCEL") else "1") == "1",
+        cerebras_key=os.environ.get("CEREBRAS_API_KEY", ""),
+        model=os.environ.get("LLM_MODEL", "qwen-3.8-27b"),
+        admin_email=os.environ.get("ADMIN_EMAIL", ""),
+        admin_password=os.environ.get("ADMIN_PASSWORD", ""),
     )

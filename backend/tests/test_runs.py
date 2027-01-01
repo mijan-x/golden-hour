@@ -15,6 +15,7 @@ from app.ai.reader import Reader, read_without_llm
 from app.cases.work import Services
 from app.city import client
 from app.engine import Engine
+from app.intake import Intake
 from app.storage.db import Database
 from app.storage.models import Step
 
@@ -49,7 +50,7 @@ class Service:
         llm, library = ScriptedLlm(), Library()
         self.engine = Engine(Services(self.database, self.http, llm, library, Reader(llm, library), Answerer(llm, library)), "http://city")
         await self.engine.start()
-        self.city.receive = self.engine.receive
+        self.city.receive = Intake(self.database, "http://city").receive
 
     async def crash(self):
         self.city.receive = None
@@ -95,8 +96,10 @@ def test_stolen_money_is_frozen_in_two_banks(tmp_path):
         await city.start("BCB", "NEON", "DOEL")
         await city.write("MSG-1", "85 hajar taka stolen!!", ["BC-1029"], "TX-1")
         await until(lambda: city.cases.get("K-1", {}).get("outcome"))
-        held = {(f["account_id"], f["amount"], f["kind"], f["basis"]) for f in city.freezes.values()}
-        assert held == {("DW-0090", 35000, "PERMANENT", "DW-C11"), ("NB-4471", 50000, "PERMANENT", "NB-C14")}
+        held = {(f["account_id"], f["amount"], f["kind"]) for f in city.freezes.values()}
+        assert held == {("DW-0090", 35000, "PERMANENT"), ("NB-4471", 50000, "PERMANENT")}
+        # NB-M03 if the police report is already here, and otherwise NB-C14 with a confirmation
+        assert {f["basis"] for f in city.freezes.values()} <= {"DW-C11", "NB-C14", "NB-M03"}
         assert city.cases["K-1"]["outcome"] == "RECOVERED"
         decisions = await service.steps("DECISION")
         assert all(d.detail["documents"] and d.detail["evidence"] for d in decisions)
@@ -157,6 +160,51 @@ def test_a_crash_in_the_middle_repeats_nothing(tmp_path):
         await until(lambda: city.cases["K-1"].get("outcome"))
         assert sorted(f["account_id"] for f in city.freezes.values()) == ["DW-0090", "NB-4471"]
         assert len(await service.steps("RECOVERY")) >= 1
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_events_are_kept_while_the_engine_is_stopped(tmp_path):
+    async def story(path):
+        city = rahima()
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB", "NEON", "DOEL")
+        await service.engine.stop()  # the event API still answers
+        await city.write("MSG-1", "85 hajar stolen", ["BC-1029"], "TX-1")
+        await asyncio.sleep(0.8)
+        assert not city.cases
+        await service.start()
+        await until(lambda: city.cases.get("K-1", {}).get("outcome") == "RECOVERED")
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_dying_while_sending_a_freeze_never_repeats_it(tmp_path):
+    async def story(path):
+        city = rahima()
+        service = Service(city, path)
+        await service.start()
+        act, died = city.act, asyncio.Event()
+
+        def act_and_die(case, body):
+            answer = act(case, body)
+            if body["type"] == "REQUEST_FREEZE" and not died.is_set():
+                died.set()
+                raise asyncio.CancelledError  # the bank has the request, and we never hear so
+            return answer
+
+        city.act = act_and_die
+        await city.start("BCB", "NEON", "DOEL")
+        await city.write("MSG-1", "85 hajar stolen", ["BC-1029"], "TX-1")
+        await died.wait()
+        await service.crash()
+        await service.start()
+        await until(lambda: city.cases["K-1"].get("outcome"))
+        asked = [(a["body"]["account_id"]) for a in city.actions.values() if a["type"] == "REQUEST_FREEZE"]
+        assert sorted(asked) == ["DW-0090", "NB-4471"]
         await service.crash()
 
     play(story, tmp_path)

@@ -45,7 +45,9 @@ async def ask(work: Work, info: str, why: str) -> None:
 
 
 async def _send(work: Work, action: Action) -> None:
-    action.attempts += 1
+    # Saved as UNKNOWN first. If we crash before the answer, we check the city's records instead of sending twice.
+    action.attempts, action.status = action.attempts + 1, "UNKNOWN"
+    await work.save()
     key = f"gh-{work.run.id}-{work.case.id}-{action.key}"
     try:
         answer = await work.city.start_action(work.case.city_id, action.body, key)
@@ -54,7 +56,6 @@ async def _send(work: Work, action: Action) -> None:
             action.status = "PLANNED"
             work.note("PROBLEM", f"The bank was unavailable for {action.type}. We will try again", error=error.code)
         elif error.may_have_happened and action.attempts < MAX_ATTEMPTS:
-            action.status = "UNKNOWN"
             work.note("PROBLEM", f"No answer to {action.type}. It may have worked, so we check before repeating it", error=error.code)
         else:
             action.status, action.result = "FAILED", {"error": error.code}
@@ -153,7 +154,7 @@ async def _freeze_requested(work: Work, action: Action, result: dict) -> None:
         freeze = Freeze(
             run_id=work.run.id, case_id=work.case.id, city_id=result["freeze_id"], account_id=account,
             bank=bank_of(account), amount=amount, kind=result["kind"], basis=action.body["basis"],
-            evidence=action.body["evidence"],
+            evidence=action.body["evidence"], started_at=work.now.isoformat(timespec="seconds"),
         )
         work.session.add(freeze)
     freeze.status, freeze.expires_at = "ACTIVE", expires

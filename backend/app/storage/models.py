@@ -114,6 +114,7 @@ class Freeze(Base):
     basis: Mapped[str] = mapped_column(String(40))
     evidence: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(16), default="ACTIVE")
+    started_at: Mapped[str | None]
     expires_at: Mapped[str | None]
 
 
@@ -132,6 +133,15 @@ class Step(Base):
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class EngineLease(Base):
+    """Held by the one engine that may work. A second engine waits until it is free."""
+
+    __tablename__ = "engine_lease"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    holder: Mapped[str] = mapped_column(String(40), default="")
+    until: Mapped[float] = mapped_column(Float, default=0)
+
+
 class LlmCall(Base):
     __tablename__ = "llm_calls"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -145,4 +155,72 @@ class LlmCall(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0)
     milliseconds: Mapped[int] = mapped_column(default=0)
     ok: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now)
+
+
+class CaseLink(Base):
+    """Two victims whose money went to the same suspect account."""
+
+    __tablename__ = "case_links"
+    __table_args__ = (UniqueConstraint("case_id", "other_id", "account_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("cases.id"), index=True)
+    other_id: Mapped[int] = mapped_column(ForeignKey("cases.id"), index=True)
+    account_id: Mapped[str] = mapped_column(String(40))
+
+
+class Bank(Base):
+    """A bank's access to the portal. The AI works for every bank, whatever this says."""
+
+    __tablename__ = "banks"
+    id: Mapped[str] = mapped_column(String(8), primary_key=True)
+    name: Mapped[str]
+    status: Mapped[str] = mapped_column(String(12), default="NOT_JOINED")  # NOT_JOINED PENDING APPROVED SUSPENDED
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(200), unique=True)
+    name: Mapped[str]
+    password_hash: Mapped[str]
+    role: Mapped[str] = mapped_column(String(10))  # ADMIN or OFFICER
+    bank: Mapped[str | None] = mapped_column(ForeignKey("banks.id"))
+    approved: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now)
+
+
+class Login(Base):
+    """A signed-in browser. Only a hash of its token is kept."""
+
+    __tablename__ = "logins"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    expires_at: Mapped[float] = mapped_column(Float)
+
+
+class Notice(Base):
+    """A short message a bank writes itself. It helps answer questions and can never allow a freeze."""
+
+    __tablename__ = "notices"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank: Mapped[str] = mapped_column(ForeignKey("banks.id"), index=True)
+    text: Mapped[str]
+    written_by: Mapped[str]
+    updated_at: Mapped[datetime] = mapped_column(default=utc_now, onupdate=utc_now)
+
+
+class Correction(Base):
+    """An officer's word that our view of an account was wrong, kept for later cases."""
+
+    __tablename__ = "corrections"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank: Mapped[str] = mapped_column(ForeignKey("banks.id"), index=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("cases.id"), index=True)
+    account_id: Mapped[str] = mapped_column(String(40))
+    account_type: Mapped[str] = mapped_column(String(20), default="")
+    signals: Mapped[list] = mapped_column(JSON, default=list)
+    should_be: Mapped[str] = mapped_column(String(10))  # INNOCENT or INVOLVED
+    reason: Mapped[str]
+    written_by: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(default=utc_now)

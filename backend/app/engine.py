@@ -1,7 +1,6 @@
-"""Receives events, keeps them, and moves every case forward on time.
+"""Takes saved events from the database and moves every case forward on time.
 
-An event is saved before we answer 200, and marked as processed only when its
-work is done. After a crash the unfinished ones simply run again, and the
+An event is marked as processed only when its work is done. After a crash the unfinished ones simply run again, and the
 city's inbox fills in whatever we missed while we were away.
 """
 
@@ -14,7 +13,6 @@ from collections import defaultdict
 from collections.abc import Awaitable
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .cases import actions, release, theft
@@ -24,74 +22,69 @@ from .cases.statements import answer_arrived
 from .cases.work import Services, Work
 from .city import clock
 from .city.client import CityClient, CityError
+from .intake import save_event
+from .lease import LEASE_SECONDS, Lease
 from .policy.change import read_rule_change
 from .storage.models import Action, Case, Event, Freeze, Message, Run, utc_now
 
 log = logging.getLogger(__name__)
 
 CATCH_UP_SECONDS = 20
+LOOK_SECONDS = 0.5  # how often to look for new events
 LONGEST_RETRY_SECONDS = 30
 REVISIT_CITY_MINUTES = 1.5  # look at every open case at least this often
 
 
 class Engine:
+    """Finds the runs that need work and gives each one a worker."""
+
     def __init__(self, services: Services, city_url: str):
         self._services, self._city_url = services, city_url
+        self._lease = Lease(services.database)
         self._workers: dict[int, RunWorker] = {}
-        self._receiving = asyncio.Lock()
+        self._task: asyncio.Task | None = None
 
     async def start(self) -> None:
-        """Pick up every run that was going when we stopped."""
-        async with self._services.database.session() as session:
-            runs = await session.scalars(select(Run).where(Run.status != "ENDED", Run.city_url == self._city_url))
-            for run in runs:
-                self._work_on(run.id, run.city_run_id, resumed=True)
+        self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
-        await asyncio.gather(*(worker.stop() for worker in self._workers.values()))
+        if self._task:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+        await self._stop_workers()
+        await self._lease.release()
 
-    async def receive(self, event: dict) -> bool:
-        """Save an event. Returns False if we already had it."""
-        async with self._receiving, self._services.database.session() as session:
-            run = await self._run_of(session, event)
-            saved = await save_event(session, run.id, event)
-            await session.commit()
-        self._work_on(run.id, run.city_run_id).wake()
-        return saved
+    async def _loop(self) -> None:
+        next_hold, allowed = 0.0, False
+        while True:
+            try:
+                if time.monotonic() >= next_hold:
+                    allowed = await self._lease.hold()
+                    next_hold = time.monotonic() + LEASE_SECONDS / 4
+                if allowed:
+                    await self._find_runs()
+                else:
+                    await self._stop_workers()
+            except Exception:  # the database can be away for a moment
+                log.exception("The engine could not look for work and will try again")
+                if time.monotonic() > next_hold + LEASE_SECONDS / 2:
+                    allowed = False  # we can't be sure that we still hold the lease
+                    await self._stop_workers()
+            await asyncio.sleep(LOOK_SECONDS)
 
-    async def _run_of(self, session: AsyncSession, event: dict) -> Run:
-        query = select(Run).where(Run.city_url == self._city_url, Run.city_run_id == event["run_id"]).order_by(Run.id.desc())
-        run = await session.scalar(query.limit(1))
-        if run and event["kind"] == "BANK_JOINED" and self._is_new_run(run, event):
-            run.status = "ENDED"  # a new container counts from R-1 again
-            if old := self._workers.pop(run.id, None):
-                await old.stop()
-            run = None
-        if run is None:
-            run = Run(city_url=self._city_url, city_run_id=event["run_id"], clock_city=event["at"], clock_real=time.time(), last_seen=time.time())
-            session.add(run)
-            await session.flush()
-        return run
+    async def _find_runs(self) -> None:
+        async with self._services.database.session() as session:
+            going = select(Run).where(Run.status != "ENDED", Run.city_url == self._city_url)
+            runs = {run.id: run for run in await session.scalars(going)}
+        for run_id in [i for i, worker in self._workers.items() if worker.is_done]:
+            del self._workers[run_id]
+        for run in runs.values():
+            if run.id not in self._workers:
+                self._workers[run.id] = RunWorker(self._services, run.id, run.city_run_id, resumed=run.last_seen is not None)
 
-    @staticmethod
-    def _is_new_run(run: Run, event: dict) -> bool:
-        """Tokens belong to one run only, so a different token means a different run."""
-        known = run.banks.get(event["bank"])
-        return known["token"] != event["token"] if known else run.status != "JOINING"
-
-    def _work_on(self, run_id: int, city_run_id: str, resumed: bool = False) -> "RunWorker":
-        if run_id not in self._workers:
-            self._workers[run_id] = RunWorker(self._services, run_id, city_run_id, resumed)
-        return self._workers[run_id]
-
-
-async def save_event(session: AsyncSession, run_id: int, event: dict) -> bool:
-    try:
-        async with session.begin_nested():
-            session.add(Event(run_id=run_id, n=event["n"], kind=event["kind"], payload=event))
-        return True
-    except IntegrityError:
-        return False
+    async def _stop_workers(self) -> None:
+        workers, self._workers = list(self._workers.values()), {}
+        await asyncio.gather(*(worker.stop() for worker in workers))
 
 
 class RunWorker:
@@ -111,6 +104,10 @@ class RunWorker:
 
     def wake(self) -> None:
         self._wake.set()
+
+    @property
+    def is_done(self) -> bool:
+        return self._task.done()
 
     async def stop(self) -> None:
         tasks = [self._task, *self._working.values()]
@@ -134,7 +131,7 @@ class RunWorker:
                 return
             await self._guard(self._visit_cases())
             try:
-                await asyncio.wait_for(self._wake.wait(), timeout=1)
+                await asyncio.wait_for(self._wake.wait(), timeout=LOOK_SECONDS)
             except TimeoutError:
                 pass
 
@@ -205,13 +202,19 @@ class RunWorker:
         try:
             if handler:
                 await handler(event.payload)
-        except Exception:
+        except Exception as error:
+            await self._note_failure(event.id, error)
             times = self._failures.get(event.id, (0, 0))[0] + 1
             self._failures[event.id] = times, time.monotonic() + min(2 ** (times - 1), LONGEST_RETRY_SECONDS)
             raise
         async with self._services.database.session() as session:
             saved = await session.get_one(Event, event.id)
-            saved.processed_at = utc_now()
+            saved.processed_at, saved.error = utc_now(), None
+            await session.commit()
+
+    async def _note_failure(self, event_id: int, error: Exception) -> None:
+        async with self._services.database.session() as session:
+            (await session.get_one(Event, event_id)).error = f"{type(error).__name__}: {error}"[:500]
             await session.commit()
 
     # Events

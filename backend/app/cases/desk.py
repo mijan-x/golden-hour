@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..city import clock
 from ..city.client import CityClient, CityError
-from ..storage.models import Case, Message, Run
+from ..storage.models import Case, Message, Notice, Run
 from .recorder import record
 from .release import frozen_accounts
 from .theft import case_for_payments, find_payments, payment_facts
@@ -135,7 +135,9 @@ class Desk:
                 "account": account, "bank": bank_of(account), "type": found["type"], "balance": found.get("balance"),
                 "freezes": [{"amount": f["amount"], "status": f["status"]} for f in found.get("freezes", [])],
             })
-        answer = await self._services.answerer.answer(message, reading, facts, [], clock.now(run).strftime("%A %d %B %Y, %H:%M"))
+        written = await session.scalars(select(Notice).where(Notice.bank == message.bank).order_by(Notice.updated_at.desc()))
+        notices = [{"id": f"NOTICE-{n.id}", "text": n.text} for n in written]
+        answer = await self._services.answerer.answer(message, reading, facts, notices, clock.now(run).strftime("%A %d %B %Y, %H:%M"))
         unsure = [] if answer["could_answer"] else ["Our documents don't answer this, and we said so"]
         await self._reply(session, run, message, answer["answer"], "An ordinary question, so no case is needed", documents=answer["sources"], unsure=unsure)
 

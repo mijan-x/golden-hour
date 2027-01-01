@@ -3,47 +3,47 @@
 from __future__ import annotations
 
 import hmac
-import logging
+import time
 from contextlib import asynccontextmanager
 
-import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse
 
-from .ai.answers import Answerer
 from .ai.library import Library
-from .ai.llm import Llm
-from .ai.reader import Reader
-from .cases.work import Services
-from .config import settings
-from .engine import Engine
-from .privacy import HidePhones
+from .config import REPOSITORY, settings
+from .intake import Intake
+from .portal import admin, auth, cases, notices
+from .run_engine import running_engine, set_up_logging
 from .storage.db import Database
+from .storage.models import EngineLease
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-for handler in logging.getLogger().handlers:
-    handler.addFilter(HidePhones())
-logging.getLogger("httpx").setLevel(logging.WARNING)
+WEBSITE = REPOSITORY / "frontend" / "dist"
+
+set_up_logging()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     config = settings()
     if not config.city_key:
-        raise RuntimeError("Set CITY_KEY in .env")
+        raise RuntimeError("Set CITY_KEY")
     database = Database(config.database_url)
     await database.create_tables()
-    headers = {"Authorization": f"Bearer {config.city_key}"}
-    async with httpx.AsyncClient(base_url=config.city_url, headers=headers, timeout=15) as http:
-        llm, library = Llm(config.anthropic_key, config.model, database), Library()
-        services = Services(database, http, llm, library, Reader(llm, library), Answerer(llm, library))
-        app.state.engine = Engine(services, config.city_url)
-        await app.state.engine.start()
+    async with database.session() as session:
+        await auth.prepare_accounts(session, config.admin_email, config.admin_password)
+    app.state.database, app.state.library = database, Library()
+    app.state.intake = Intake(database, config.city_url)
+    if config.run_engine:
+        async with running_engine(config, database):
+            yield
+    else:
         yield
-        await app.state.engine.stop()
     await database.close()
 
 
 app = FastAPI(title="Golden Hour", lifespan=lifespan)
+for part in (auth, cases, admin, notices):
+    app.include_router(part.router)
 
 
 @app.post("/events")
@@ -53,9 +53,24 @@ async def receive_event(request: Request, authorization: str = Header("")) -> di
     event = await request.json()
     if event["kind"] == "CONNECTION_CHECK":
         return {"ok": True}
-    return {"ok": True, "new": await request.app.state.engine.receive(event)}
+    return {"ok": True, "new": await request.app.state.intake.receive(event)}
 
 
-@app.get("/health")
-async def health() -> dict:
-    return {"ok": True}
+@app.get("/api/health")
+async def health(request: Request) -> dict:
+    async with request.app.state.database.session() as session:
+        lease = await session.get_one(EngineLease, 1)
+    return {"ok": True, "engine_running": lease.until > time.time()}
+
+
+@app.get("/{path:path}", include_in_schema=False)
+async def website(path: str) -> FileResponse:
+    """Serve the built front end, so that one server and one address run everything."""
+    if path.startswith("api/"):
+        raise HTTPException(404, "There is no such page")
+    file = (WEBSITE / path).resolve()
+    if not (file.is_relative_to(WEBSITE) and file.is_file()):
+        file = WEBSITE / "index.html"  # the front end has its own pages
+    if not file.is_file():
+        raise HTTPException(404, "The front end isn't built yet")
+    return FileResponse(file)

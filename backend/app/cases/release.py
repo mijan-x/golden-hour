@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from ..city import clock
 from ..fraud.assessment import Assessment, Context, assess
+from ..fraud.corrections import weigh_corrections
 from ..fraud.tracer import Flow, Node, Tracer
 from ..storage.models import Case
 from . import actions
@@ -115,6 +116,7 @@ async def _decide(work: Work) -> None:
     node.sent = await Tracer(work.city, None).stolen_outflows(node)
     ordinary = work.policy.ordinary(node.bank, record["type"])
     assessment = assess(node, Context(now=work.now, ordinary=ordinary))
+    await weigh_corrections(work.session, assessment, node)
     await _weigh_open_theft(work, assessment, account, payment["ref"])
     _compare_statement(assessment, statement, payment, transfers, record)
 
@@ -155,7 +157,7 @@ async def _weigh_open_theft(work: Work, assessment: Assessment, account: str, re
         flows = theft.facts.get("map", {}).get("flows", [])
         found = theft.facts.get("map", {}).get("accounts", {}).get(account)
         if found and any(flow["ref"] == ref for flow in flows) and found["verdict"] == "INVOLVED":
-            assessment.add(30, f"Case {theft.city_id} traced stolen money into this account")
+            assessment.add("TRACED_HERE", 30, f"Case {theft.city_id} traced stolen money into this account")
             work.remember("related_case", theft.id)
 
 
@@ -167,13 +169,13 @@ def _compare_statement(assessment: Assessment, statement: dict | None, payment: 
     arrived = clock.parse(payment["at"])
     earlier = [t for t in transfers if t["dir"] == "IN" and t.get("other") == payment["other"] and clock.parse(t["at"]) < arrived]
     if source == "SALARY" and not earlier:
-        assessment.add(35, "The caller calls it a salary, but this payer had never paid the account before")
+        assessment.add("FALSE_SALARY", 35, "The caller calls it a salary, but this payer had never paid the account before")
     elif source in {"SALARY", "RENT", "FAMILY"} and earlier:
-        assessment.add(-25, f"The same payer paid this account {len(earlier)} times before, as the caller says")
+        assessment.add("STORY_FITS", -25, f"The same payer paid this account {len(earlier)} times before, as the caller says")
     elif source == "SALE" and record["type"].upper() == "BUSINESS":
-        assessment.add(-15, "The caller says it was a sale, and this is a business account")
+        assessment.add("STORY_FITS", -15, "The caller says it was a sale, and this is a business account")
     elif source == "SALE":
-        assessment.add(8, "The caller says it was a sale, but this isn't a business account")
+        assessment.add("ODD_SALE", 8, "The caller says it was a sale, but this isn't a business account")
     elif source == "NOT_SAID":
         assessment.unsure.append("The caller's answer doesn't say where the money came from")
     claimed = statement["reading"].get("amount")

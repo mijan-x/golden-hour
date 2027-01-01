@@ -59,9 +59,9 @@ class FakeCity:
             await work()
         self.tasks.append(asyncio.create_task(run()))
 
-    async def start(self, *banks: str):
+    async def start(self, *banks: str, token: str = "token"):
         for bank in banks:
-            await self.send("BANK_JOINED", bank=bank, name=bank, token=f"token-{bank}")
+            await self.send("BANK_JOINED", bank=bank, name=bank, token=f"{token}-{bank}")
         while self.connected != set(banks):
             await asyncio.sleep(0.02)
         self.began = time.time()

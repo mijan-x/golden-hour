@@ -28,6 +28,7 @@ UNIVERSITY_WORDS = ("university", "college", "semester", "tuition", "বিশ�
 
 @dataclass
 class Signal:
+    code: str
     points: int
     reason: str
 
@@ -37,8 +38,13 @@ class Assessment:
     signals: list[Signal] = field(default_factory=list)
     unsure: list[str] = field(default_factory=list)
 
-    def add(self, points: int, reason: str) -> None:
-        self.signals.append(Signal(points, reason))
+    def add(self, code: str, points: int, reason: str) -> None:
+        self.signals.append(Signal(code, points, reason))
+
+    @property
+    def codes(self) -> list[str]:
+        """Which signals were found. Two accounts with similar codes behaved alike."""
+        return sorted({signal.code for signal in self.signals})
 
     @property
     def score(self) -> int:
@@ -61,6 +67,7 @@ class Assessment:
             "verdict": self.verdict,
             "against_account": [vars(s) for s in ordered if s.points > 0],
             "for_account": [vars(s) for s in ordered if s.points <= 0],
+            "signals": self.codes,
             "unsure": self.unsure,
         }
 
@@ -74,8 +81,6 @@ class Context:
     story: str = "UNCLEAR"  # UNAUTHORISED, DECEIVED, DISPUTE or UNCLEAR
     sender_is_suspect: bool = False
     phones_in_trace: frozenset[str] = frozenset()
-    correction_points: int = 0
-    correction_reason: str = ""
 
 
 STORY_POINTS = {
@@ -100,8 +105,6 @@ def assess(node: "Node", context: Context) -> Assessment:
     _judge_amounts(result, node, transfers, context, account_type)
     _judge_history(result, node, before, account_type)
     _judge_identity(result, record, context)
-    if context.correction_points:
-        result.add(context.correction_points, context.correction_reason)
     if not node.is_connected:
         result.unsure.append("This bank isn't connected, so the owner, balance and older transfers are hidden")
     return result
@@ -109,11 +112,11 @@ def assess(node: "Node", context: Context) -> Assessment:
 
 def _judge_story(result: Assessment, node: "Node", context: Context) -> None:
     if node.depth == 1 and context.story in STORY_POINTS:
-        result.add(*STORY_POINTS[context.story])
+        result.add(f"STORY_{context.story}", *STORY_POINTS[context.story])
     elif node.depth == 1:
         result.unsure.append("The caller hasn't explained clearly how the money left")
     if context.sender_is_suspect:
-        result.add(25, "The money came from an account that we already judge to be involved")
+        result.add("FROM_SUSPECT", 25, "The money came from an account that we already judge to be involved")
 
 
 def _judge_relationship(result: Assessment, node: "Node", before: list[dict]) -> None:
@@ -124,11 +127,11 @@ def _judge_relationship(result: Assessment, node: "Node", before: list[dict]) ->
         refs = set(node.received)
         earlier = 1 if any(t.get("dealt_before") for t in node.transfers if t["ref"] in refs) else 0
     if earlier >= 2:
-        result.add(-40, f"The sender and this account dealt with each other {earlier} times before")
+        result.add("KNOWN_SENDER", -40, f"The sender and this account dealt with each other {earlier} times before")
     elif earlier == 1:
-        result.add(-20, "The sender and this account dealt with each other before")
+        result.add("KNOWN_SENDER", -20, "The sender and this account dealt with each other before")
     else:
-        result.add(12, "The sender had never dealt with this account before")
+        result.add("NEW_SENDER", 12, "The sender had never dealt with this account before")
 
 
 def _judge_speed(result: Assessment, node: "Node", handles_strangers: bool) -> None:
@@ -138,13 +141,13 @@ def _judge_speed(result: Assessment, node: "Node", handles_strangers: bool) -> N
     quick = [f for f in node.sent if any(timedelta() <= parse(f.at) - a <= QUICK for a in arrivals)]
     share = sum(flow.amount for flow in quick) / node.stolen_in
     if share >= 0.7:
-        result.add(12 if handles_strangers else 28, f"{share:.0%} of the money left within an hour of arriving")
+        result.add("LEFT_QUICKLY", 12 if handles_strangers else 28, f"{share:.0%} of the money left within an hour of arriving")
     elif share >= 0.3:
-        result.add(6 if handles_strangers else 14, f"{share:.0%} of the money left within an hour of arriving")
+        result.add("LEFT_QUICKLY", 6 if handles_strangers else 14, f"{share:.0%} of the money left within an hour of arriving")
     if 0.85 <= share < 1 and not handles_strangers:
-        result.add(6, f"A small cut of {1 - share:.0%} stayed behind, as with a hired account")
+        result.add("KEPT_A_CUT", 6, f"A small cut of {1 - share:.0%} stayed behind, as with a hired account")
     if node.cashed_out and not handles_strangers:
-        result.add(8, f"{node.cashed_out:,} Tk of it was taken out as cash")
+        result.add("CASHED_OUT", 8, f"{node.cashed_out:,} Tk of it was taken out as cash")
 
 
 def _judge_new_senders(
@@ -160,9 +163,9 @@ def _judge_new_senders(
     if strangers < 2:
         return
     if handles_strangers:
-        result.add(0, f"{strangers} new senders tonight, which is normal for a shop or an agent")
+        result.add("MANY_STRANGERS", 0, f"{strangers} new senders tonight, which is normal for a shop or an agent")
     else:
-        result.add(20 if strangers >= 3 else 10, f"{strangers} people who had never paid this account paid it tonight")
+        result.add("MANY_STRANGERS", 20 if strangers >= 3 else 10, f"{strangers} people who had never paid this account paid it tonight")
 
 
 def _judge_amounts(
@@ -176,21 +179,21 @@ def _judge_amounts(
     )
     if account_type == "BUSINESS":
         if usual and today <= usual:
-            result.add(-25, f"Today's income is within this shop's usual month of {usual:,.0f} Tk")
+            result.add("USUAL_INCOME", -25, f"Today's income is within this shop's usual month of {usual:,.0f} Tk")
         elif usual:
-            result.add(15, f"Today's income of {today:,} Tk is more than this business's usual whole month")
+            result.add("UNUSUAL_INCOME", 15, f"Today's income of {today:,} Tk is more than this business's usual whole month")
         return
     if context.ordinary is None:
         return
     month_limit, payment_limit = context.ordinary
     if today > max(month_limit, 1.5 * usual):
         if _is_semester_fee(node, account_type):
-            result.add(-10, "The money went on to a university, which fits the semester fee season")
+            result.add("SEMESTER_FEE", -10, "The money went on to a university, which fits the semester fee season")
         else:
-            result.add(14, f"{today:,} Tk came in today, more than a usual whole month for this account")
+            result.add("UNUSUAL_INCOME", 14, f"{today:,} Tk came in today, more than a usual whole month for this account")
     largest = max((flow.amount for flow in node.received.values()), default=0)
     if largest > payment_limit:
-        result.add(8, f"A payment of {largest:,} Tk is unusually large for a {account_type.lower()} account")
+        result.add("LARGE_PAYMENT", 8, f"A payment of {largest:,} Tk is unusually large for a {account_type.lower()} account")
 
 
 def _is_semester_fee(node: "Node", account_type: str) -> bool:
@@ -203,17 +206,17 @@ def _is_semester_fee(node: "Node", account_type: str) -> bool:
 def _judge_history(result: Assessment, node: "Node", before: list[dict], account_type: str) -> None:
     active_months = sum(1 for m in node.record.get("monthly", []) if m["count"] >= 3)
     if account_type == "BUSINESS" and active_months >= 5:
-        result.add(-25, f"A business with steady activity in {active_months} recorded months")
+        result.add("STEADY_BUSINESS", -25, f"A business with steady activity in {active_months} recorded months")
     if account_type == "AGENT":
         money_in = sum(t["amount"] for t in before if t["dir"] == "IN")
         money_out = sum(t["amount"] for t in before if t["dir"] == "OUT")
         if money_in and money_out and 0.4 <= money_out / money_in <= 2.5:
-            result.add(-25, "Money flows both ways, as it does for a real agent")
+            result.add("REAL_AGENT", -25, "Money flows both ways, as it does for a real agent")
     if node.is_connected and node.sent:
         known = {t.get("other") for t in before} - {None, "CASH"}
         to_known = sum(flow.amount for flow in node.sent if flow.to_account in known)
         if to_known >= 0.6 * sum(flow.amount for flow in node.sent):
-            result.add(-15, "Most of what left went to accounts this customer already dealt with")
+            result.add("KNOWN_RECEIVERS", -15, "Most of what left went to accounts this customer already dealt with")
 
 
 def _judge_identity(result: Assessment, record: dict, context: Context) -> None:
@@ -222,9 +225,9 @@ def _judge_identity(result: Assessment, record: dict, context: Context) -> None:
         return
     changed = record.get("sim_changed")
     if changed and _age(changed, context.now) <= RECENT_SIM_CHANGE:
-        result.add(8, "The phone's SIM was changed in the last 7 days")
+        result.add("SIM_CHANGED", 8, "The phone's SIM was changed in the last 7 days")
     if record.get("phone") in context.phones_in_trace:
-        result.add(6, "Its phone number is also on another account that the money passed through")
+        result.add("SHARED_PHONE", 6, "Its phone number is also on another account that the money passed through")
 
 
 def _age(value: str, now: datetime) -> timedelta:

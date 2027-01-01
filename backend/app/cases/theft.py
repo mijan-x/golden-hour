@@ -14,10 +14,12 @@ from sqlalchemy import select
 from ..city import clock
 from ..city.client import CityError
 from ..fraud.assessment import FREEZE_AT, Assessment, Context, assess
+from ..fraud.corrections import apply_corrections, load_corrections
 from ..fraud.tracer import Node, Trace, Tracer
 from ..policy.rules import FreezePlan, FreezeRule
 from ..storage.models import Case, Freeze, Message
 from . import actions
+from .links import link_cases
 from .wording import say
 from .work import WAITING, Work
 
@@ -157,6 +159,7 @@ def _story(work: Work, message: Message) -> str:
 async def _follow_the_money(work: Work, stolen: list[dict]) -> Trace:
     message = (await work.messages())[0]
     story, now, policy = _story(work, message), work.now, work.policy
+    corrections = await load_corrections(work.session)
     await work.save()
 
     def judge(node: Node, trace: Trace) -> Assessment:
@@ -165,10 +168,12 @@ async def _follow_the_money(work: Work, stolen: list[dict]) -> Trace:
             (sender := trace.nodes.get(a)) and sender.assessment and sender.assessment.verdict == "INVOLVED" for a in senders
         )
         phones = frozenset(n.record["phone"] for n in trace.nodes.values() if n is not node and n.record.get("phone"))
-        return assess(node, Context(
+        result = assess(node, Context(
             now=now, ordinary=policy.ordinary(node.bank, node.record.get("type", "")),
             story=story, sender_is_suspect=suspect, phones_in_trace=phones,
         ))
+        apply_corrections(result, node, corrections)
+        return result
 
     trace = await Tracer(work.city, judge).trace(stolen, set(message.customer["accounts"]))
     for node in trace.nodes.values():
@@ -181,9 +186,10 @@ async def _follow_the_money(work: Work, stolen: list[dict]) -> Trace:
         }
         work.note_once(
             node.account, "ASSESSMENT", titles[receipt["verdict"]], account=node.account, **receipt,
-            evidence=[*node.received, node.account], stolen_money_received=node.stolen_in, still_there=node.remaining,
+            account_type=node.record.get("type", ""), evidence=[*node.received, node.account], stolen_money_received=node.stolen_in, still_there=node.remaining,
         )
     work.remember("map", _map(trace))
+    await link_cases(work)
     await work.save()
     return trace
 
