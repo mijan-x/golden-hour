@@ -40,10 +40,10 @@ const DUST = Array.from({ length: 26 }, (_, i) => ({
   left: (i * 37.7) % 100, top: 18 + ((i * 53.3) % 70), size: 2 + ((i * 7) % 4), seconds: 13 + ((i * 11) % 12), wait: -((i * 5) % 17),
 }))
 
-/** One sheet of the picture. Sheets move by different amounts, which gives the scene its depth. */
-function Layer({ depth, className = '', children }: { depth: number; className?: string; children: ReactNode }) {
+/** One sheet of the picture. They lie on top of each other, from the sky to the palms. */
+function Layer({ className = '', children }: { className?: string; children: ReactNode }) {
   return (
-    <svg className={`dusk-layer ${className}`} style={{ '--depth': depth }} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="xMidYMid slice">
+    <svg className={`dusk-layer ${className}`} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="xMidYMid slice">
       {children}
     </svg>
   )
@@ -205,34 +205,34 @@ export const DuskScene = memo(function DuskScene() {
   return (
     <div className="dusk" aria-hidden>
       <Paints />
-      <Layer depth={3}>
+      <Layer>
         <g id="dusk-sky-part">
           <rect x="-60" y="-40" width={WIDTH + 120} height={HORIZON + 60} fill="url(#dusk-sky)" />
         </g>
       </Layer>
-      <Layer depth={4} className="dusk-clouds"><g mask="url(#dusk-cloud-mask)"><rect x="-200" width="2000" height="560" filter="url(#dusk-clouds)" /></g></Layer>
-      <Layer depth={5}>
+      <Layer className="dusk-clouds"><g mask="url(#dusk-cloud-mask)"><rect x="-200" width="2000" height="560" filter="url(#dusk-clouds)" /></g></Layer>
+      <Layer>
         <g id="dusk-sun-part">
           <circle cx={SUN.x} cy={SUN.y} r={SUN.radius * 2.150} fill="url(#dusk-glow)" />
           <circle cx={SUN.x} cy={SUN.y} r={SUN.radius} fill="url(#dusk-sun)" />
         </g>
       </Layer>
-      <Layer depth={7}><g id="dusk-far-part"><City towers={FAR} look="far" /><rect x="-60" y={HORIZON - 230} width={WIDTH + 120} height="230" fill="url(#dusk-mist)" /></g></Layer>
-      <Layer depth={11}>
+      <Layer><g id="dusk-far-part"><City towers={FAR} look="far" /><rect x="-60" y={HORIZON - 230} width={WIDTH + 120} height="230" fill="url(#dusk-mist)" /></g></Layer>
+      <Layer>
         <g id="dusk-near-part">
           <City towers={NEAR} look="near" />
           <rect x="-60" y={HORIZON - 120} width={WIDTH + 120} height="120" fill="url(#dusk-mist)" opacity="0.8" />
           {SHORE_LIGHTS.map((x) => <circle key={x} cx={x} cy={HORIZON - 3} r="5" fill="url(#dusk-lamp)" />)}
         </g>
       </Layer>
-      <Layer depth={11}><Beacons /></Layer>
-      <Layer depth={4} className="dusk-rays">
+      <Layer><Beacons /></Layer>
+      <Layer className="dusk-rays">
         {RAYS.map(([angle, spread]) => (
           <path key={angle} transform={`rotate(${angle} ${SUN.x} ${SUN.y})`} d={`M${SUN.x},${SUN.y} L${SUN.x - spread * 9},${SUN.y + 760} L${SUN.x + spread * 9},${SUN.y + 760} Z`} fill="url(#dusk-ray)" />
         ))}
       </Layer>
 
-      <Layer depth={14}>
+      <Layer>
         <rect x="-60" y={HORIZON} width={WIDTH + 120} height={ROAD - HORIZON + 2} fill="url(#dusk-sea)" />
         <g clipPath="url(#dusk-sea-only)">
           <g filter="url(#dusk-wet)" opacity="0.6"><g transform={mirror(HORIZON, 0.24)}><use href="#dusk-sky-part" /><use href="#dusk-sun-part" /><use href="#dusk-far-part" /><use href="#dusk-near-part" /></g></g>
@@ -259,14 +259,14 @@ export const DuskScene = memo(function DuskScene() {
         {LAMPS.map((lamp) => <Streetlight key={lamp.x} {...lamp} />)}
       </Layer>
 
-      <Layer depth={20}>
+      <Layer>
         <g id="dusk-palm-left"><Palm x={318} y={206} scale={0.62} lean={-30} height={(PALM_BASE - 206) / 0.62} tone="middle" /></g>
         <g id="dusk-palm-right"><Palm x={1322} y={186} scale={0.66} lean={30} height={(PALM_BASE - 186) / 0.66} tone="middle" /></g>
       </Layer>
-      <Layer depth={34} className="dusk-sway"><Palm x={112} y={128} scale={1.02} lean={-52} height={920} tone="front" /></Layer>
-      <Layer depth={34} className="dusk-sway dusk-sway-right"><Palm x={1498} y={104} scale={1.060} lean={46} height={920} tone="front" /></Layer>
+      <Layer className="dusk-sway"><Palm x={112} y={128} scale={1.02} lean={-52} height={920} tone="front" /></Layer>
+      <Layer className="dusk-sway dusk-sway-right"><Palm x={1498} y={104} scale={1.060} lean={46} height={920} tone="front" /></Layer>
 
-      <Layer depth={0}><rect width={WIDTH} height={HEIGHT} fill="url(#dusk-edge)" /></Layer>
+      <Layer><rect width={WIDTH} height={HEIGHT} fill="url(#dusk-edge)" /></Layer>
       {DUST.map(({ left, top, size, seconds, wait }) => (
         <i key={`${left}-${top}`} className="dust" style={{ left: `${left}%`, top: `${top}%`, width: size, height: size, animationDuration: `${seconds}s`, animationDelay: `${wait}s` }} />
       ))}

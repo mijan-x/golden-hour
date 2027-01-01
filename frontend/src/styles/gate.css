@@ -1,11 +1,11 @@
 /* Sign-in, sign-up and waiting: one glass card in front of the sunset.
    The colours live here because this screen stands apart from the other pages. */
-.gate { --gold: #ffcb66; --coral: #ff7d5e; --px: 0; --py: 0; --mx: 50%; --my: -40px; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 100vh; padding: 28px 16px; color: #fffaff; background: #4b1760; isolation: isolate; }
+.gate { --gold: #ffcb66; --coral: #ff7d5e; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 100vh; padding: 28px 16px; color: #fffaff; background: #4b1760; isolation: isolate; }
 
-/* The picture. Each sheet moves with the mouse by its own depth, in pixels. */
+/* The picture. Each sheet is drawn once and kept, so the slow animations stay smooth. */
 .dusk { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: #ff6088; }
 .dusk-paints { position: absolute; width: 0; height: 0; }
-.dusk-layer { position: absolute; inset: -2.200%; width: 104.400%; height: 104.400%; transform: translate3d(calc(var(--px) * var(--depth) * -1px), calc(var(--py) * var(--depth) * -0.350px), 0); transition: transform .5s cubic-bezier(.2, .7, .2, 1); will-change: transform; }
+.dusk-layer { position: absolute; inset: -2.200%; width: 104.400%; height: 104.400%; will-change: transform; }
 .dusk-clouds { animation: drift 90s ease-in-out infinite alternate; }
 .dusk-rays { animation: breathe 9s ease-in-out infinite alternate; }
 .dusk-sway { transform-origin: 8% 100%; animation: sway 8s ease-in-out infinite alternate; }
@@ -46,7 +46,7 @@
 
 /* The glass card */
 .gate-form { position: relative; display: grid; gap: 18px; align-self: center; justify-self: center; width: min(420px, 100%); padding: 32px 34px; border-radius: 26px;
-  background: radial-gradient(320px circle at var(--mx) var(--my), #ffd9a82e, transparent 70%), linear-gradient(165deg, #5a2a7ab8, #2a0a4acc 55%, #200640d9);
+  background: radial-gradient(320px circle at 50% -40px, #ffd9a82e, transparent 70%), linear-gradient(165deg, #5a2a7ab8, #2a0a4acc 55%, #200640d9);
   backdrop-filter: blur(22px) saturate(1.500); box-shadow: inset 0 1px 0 #ffffff5c, inset 0 0 34px #ffc9a014, 0 2px 5px #2a06424d, 0 16px 36px #2a06424d, 0 44px 80px -18px #2a064299;
   animation: arrive .9s cubic-bezier(.2, .8, .2, 1) backwards; }
 .gate-form::before { content: ''; position: absolute; inset: 0; padding: 1.400px; border-radius: inherit; pointer-events: none; background: linear-gradient(150deg, #ffe6b0, #ffcb6666 26%, #ffffff26 52%, #ffb36b40 76%, #ffd88c); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
