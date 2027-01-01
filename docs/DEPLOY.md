@@ -43,6 +43,8 @@ Run `.venv/bin/python scripts/connect_city.py https://THE-ADDRESS-IT-PRINTS`. In
 2. Open `/api/health`. It must say `"engine_running": true`.
 3. Submit `https://golden-hour-pied.vercel.app/events`: the production address, not a deployment's own address.
 
+**Change the admin password:** run `npx vercel env add ADMIN_PASSWORD --environment production --force`, type the new password, then run `scripts/deploy.py`. The old password stops working and every admin is signed out.
+
 ## 5. Stop and restart the backend
 
 From the repository folder, signed in with `npx vercel login`:

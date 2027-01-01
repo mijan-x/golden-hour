@@ -155,3 +155,18 @@ def test_notices_belong_to_one_bank(tmp_path):
         await service.crash()
 
     play(story, tmp_path)
+
+
+def test_a_new_admin_password_replaces_the_old_one(tmp_path):
+    async def story(path):
+        service = await finished_run(path)
+        admin = await sign_in("admin@test.city")
+        async with service.database.session() as session:
+            await prepare_accounts(session, "admin@test.city", "another-long-password")
+        assert (await admin.get("/api/cases")).status_code == 401  # signed out at once
+        sign = {"email": "admin@test.city", "password": PASSWORD}
+        assert (await browser().post("/api/auth/sign-in", json=sign)).status_code == 401
+        assert (await browser().post("/api/auth/sign-in", json=sign | {"password": "another-long-password"})).status_code == 200
+        await service.crash()
+
+    play(story, tmp_path)

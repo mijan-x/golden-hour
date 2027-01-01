@@ -2,13 +2,36 @@
 
 One service for the five banks of Byte City. It reads a customer's message, follows stolen money from bank to bank, freezes what the evidence and the right bank's rule allow, and records why. Nobody has to click.
 
-**Team JU_Segfault · RUET CSE Fest 2K27, Mission 02**
+**Team JU_Segfault · RUET CSE Fest 2K27, Byte City AI Hackathon, Mission 02**
+
+### **[Open the live site](https://golden-hour-pied.vercel.app)**
+
+![The sign-in page](docs/images/sign-in.jpg)
+
+## Links
 
 | | |
 |---|---|
+| Website | https://golden-hour-pied.vercel.app |
+| Event API | `POST https://golden-hour-pied.vercel.app/events` |
+| Is it running? | https://golden-hour-pied.vercel.app/api/health |
+| Code | https://github.com/mijan-x/golden-hour |
 | Run it and test it | [docs/TESTING.md](docs/TESTING.md) |
 | Deploy, stop and restart | [docs/DEPLOY.md](docs/DEPLOY.md) |
-| The portal's API | [docs/FRONTEND.md](docs/FRONTEND.md), or `/docs` on a running backend |
+| The website's API | [docs/FRONTEND.md](docs/FRONTEND.md) |
+| The website's code | [frontend/README.md](frontend/README.md) |
+
+**Built with** FastAPI and Python 3.13, React and TypeScript, Supabase (Postgres), Cerebras, and Vercel.
+
+## What an officer sees
+
+Every case shows where the money went, and can replay the theft. These pictures use demo data.
+
+![Where the money went, from bank to bank](docs/images/money-map.png)
+
+Every decision has a receipt: the points, the bank's rule, the evidence, and what we rejected.
+
+<img src="docs/images/receipt.png" width="560" alt="The receipt of a freeze, with its points, rule and evidence">
 
 ## How it works
 
@@ -88,6 +111,16 @@ flowchart TD
 - At a bank that isn't connected we can't see the owner, the balance or older payments, so we are less sure there, and say so.
 - A caller who lies well about a first payment to a stranger can still cause a wrong freeze. The second look and the release path exist for that.
 
+## Tried online
+
+On 1 January 2027 the live system worked through three practice problems at the evaluation's speed.
+
+| | |
+|---|---|
+| Cases | 7, all closed |
+| AI calls | 17, none failed, about $0.03 in total |
+| Stopped in the middle of a case | Away for 68 seconds, caught up in 5, and repeated nothing |
+
 ## Code
 
 ```
@@ -101,6 +134,18 @@ backend/app/
   portal/                sign-in, and what each bank may see
   storage/               tables
 backend/tests/           whole runs against a fake city, with failures
+frontend/                the admin panel and the bank portal
+scripts/                 start, deploy, and connect to a city
+data/documents/          the banks' documents, as the city gave them
 ```
 
 Tests: `cd backend && uv run --no-project python -m pytest -q`
+
+## Contributors
+
+| | Name | Worked on |
+|---|---|---|
+| [<img src="https://github.com/mijan-x.png?size=80" width="40" alt="">](https://github.com/mijan-x) | **Md. Mijanur Rahman** · [@mijan-x](https://github.com/mijan-x) | Team leader, backend and deployment |
+| [<img src="https://github.com/Maverick-145.png?size=80" width="40" alt="">](https://github.com/Maverick-145) | **Antu Dev Nath** · [@Maverick-145](https://github.com/Maverick-145) | Front end |
+| [<img src="https://github.com/HasanAl-17.png?size=80" width="40" alt="">](https://github.com/HasanAl-17) | **Md. Hasan Ahmed** · [@HasanAl-17](https://github.com/HasanAl-17) | Team member |
+| [<img src="https://github.com/charcha23.png?size=80" width="40" alt="">](https://github.com/charcha23) | [@charcha23](https://github.com/charcha23) | Team member |

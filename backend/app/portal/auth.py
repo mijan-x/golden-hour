@@ -14,7 +14,7 @@ from typing import Annotated
 import bcrypt
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..storage.models import Bank, Login, User
@@ -164,13 +164,18 @@ async def describe(session: AsyncSession, user: User) -> dict:
 
 
 async def prepare_accounts(session: AsyncSession, admin_email: str, admin_password: str) -> None:
-    """Create the five banks, and the first admin from the environment."""
+    """Create the five banks and the admin. A new ADMIN_PASSWORD replaces the old one and signs the admin out."""
     for bank_id, name in BANK_NAMES.items():
         if await session.get(Bank, bank_id) is None:
             session.add(Bank(id=bank_id, name=name))
     email = admin_email.strip().lower()
-    if email and admin_password and not await session.scalar(select(User).where(User.email == email)):
-        session.add(User(email=email, name="Admin", password_hash=hash_password(admin_password), role="ADMIN", approved=True))
+    if email and admin_password:
+        found = await session.scalar(select(User).where(User.email == email))
+        if found is None:
+            session.add(User(email=email, name="Admin", password_hash=hash_password(admin_password), role="ADMIN", approved=True))
+        elif found.role == "ADMIN" and not bcrypt.checkpw(admin_password.encode()[:72], found.password_hash.encode()):
+            found.password_hash = hash_password(admin_password)
+            await session.execute(delete(Login).where(Login.user_id == found.id))
     await session.commit()
 
 
