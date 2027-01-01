@@ -1,9 +1,11 @@
-"""Send our settings to Vercel and deploy. Secrets go straight from this computer to Vercel.
+"""Push the code to GitHub and deploy the same code to Vercel.
 
-Usage:  .venv/bin/python scripts/deploy.py
+Usage:  .venv/bin/python scripts/deploy.py            push and deploy
+        .venv/bin/python scripts/deploy.py --setup    first time, or after changing .env
 
-It tests the database password, asks which Vercel account to use, copies the settings
-in .env there, pushes the code to GitHub and deploys the same code.
+The setup also tests the database password, asks which Vercel account to use, and copies the
+settings in .env there, straight from this computer. It replaces the city's address too, so
+run connect_city.py after it.
 """
 
 import asyncio
@@ -73,24 +75,31 @@ def deploy() -> None:
         sys.exit("The deployment failed. The reason is above.")
 
 
-def main() -> None:
-    for tool, advice in (("npx", "brew install node"), ("git", "xcode-select --install")):
-        if not shutil.which(tool):
-            sys.exit(f"{tool} is missing. Install it first: {advice}")
+def set_up() -> None:
     saved = dotenv_values(REPOSITORY / ".env")
     missing = [name for name in SETTINGS if not saved.get(name)]
     if missing:
         sys.exit(f"Fill these in .env first: {', '.join(missing)}")
 
-    print("1/4 Testing the database")
+    print("1/3 Testing the database")
     address = find_database()
-    print("2/4 Choosing the Vercel account and project")
+    print("2/3 Choosing the Vercel account and project")
     choose_account()
     if run(*VERCEL, "link", "--project", PROJECT).returncode:
         sys.exit("The project wasn't linked.")
-    print("3/4 Sending the settings to Vercel")
+    print("3/3 Sending the settings to Vercel")
     send_settings({name: saved[name] for name in SETTINGS} | {"DATABASE_URL": address})
-    print("4/4 Pushing the code and deploying it")
+
+
+def main() -> None:
+    for tool, advice in (("npx", "brew install node"), ("git", "xcode-select --install")):
+        if not shutil.which(tool):
+            sys.exit(f"{tool} is missing. Install it first: {advice}")
+    if "--setup" in sys.argv:
+        set_up()
+    elif not (REPOSITORY / ".vercel" / "project.json").exists():
+        sys.exit("This folder isn't linked to Vercel yet. Run it with --setup.")
+    print("Pushing the code and deploying it")
     deploy()
     print("Done. It is online.")
 

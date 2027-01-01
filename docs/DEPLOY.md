@@ -26,22 +26,22 @@ Our tables are in the schema `golden_hour`, not `public`, so Supabase's public w
 1. Push the repository, with the front end in `frontend/`.
 2. **Add New > Project**, import the repository, and leave the Root Directory as it is. `vercel.json` describes everything.
 3. Add these environment variables for **Production**: `CITY_URL`, `CITY_KEY`, `CEREBRAS_API_KEY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DATABASE_URL`.
-4. Deploy. Open `https://YOUR-PROJECT.vercel.app/api/health`. It must say `"engine_running": true`.
+4. Deploy. Open `https://golden-hour-pied.vercel.app/api/health`. It must say `"engine_running": true`.
 
 A changed variable works only after **Redeploy**.
 
-**Or with one command:** `.venv/bin/python scripts/deploy.py`. It tests the database password, asks which Vercel account to use, sends the settings in `.env` there, pushes the code and deploys it. Run it again after any change.
+**Or with one command:** `.venv/bin/python scripts/deploy.py --setup`. It tests the database password, asks which Vercel account to use, sends the settings in `.env` there, pushes the code and deploys it. After that, `scripts/deploy.py` alone deploys every code change and keeps the settings.
 
 ## 3. Rehearse against the Test Runner
 
 The engine online can't reach a laptop, so open a tunnel: `brew install cloudflared`, then `cloudflared tunnel --url http://localhost:12027`.
-Set `CITY_URL` on Vercel to the address it prints and `CITY_KEY` to the Test Runner's key, and redeploy. In the Test Runner, change the event URL to `https://YOUR-PROJECT.vercel.app/events`.
+Run `.venv/bin/python scripts/connect_city.py https://THE-ADDRESS-IT-PRINTS`. In the Test Runner, change the event URL to `https://golden-hour-pied.vercel.app/events`. Close the tunnel afterwards, because it shows our dashboard to anyone with the address.
 
 ## 4. For the judges
 
-1. When the Evaluator's email comes, set its `CITY_URL` and `CITY_KEY` on Vercel, and redeploy.
-2. Check the address and key: `curl -H "Authorization: Bearer KEY" URL/v1/documents`
-3. Submit `https://YOUR-PROJECT.vercel.app/events`: the production address, not a deployment's own address.
+1. When the Evaluator's email comes, run `.venv/bin/python scripts/connect_city.py https://EVALUATOR-ADDRESS` and paste its key. It checks both, saves them on Vercel and deploys.
+2. Open `/api/health`. It must say `"engine_running": true`.
+3. Submit `https://golden-hour-pied.vercel.app/events`: the production address, not a deployment's own address.
 
 ## 5. Stop and restart the backend
 
