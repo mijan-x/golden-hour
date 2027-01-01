@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from ..city.client import CityClient, CityError
 from ..city.clock import parse
@@ -17,6 +18,7 @@ from .assessment import Assessment
 MAX_ACCOUNTS = 14
 MAX_DEPTH = 5
 CASH = "CASH"
+EVERYDAY = 0.05  # of the stolen money
 
 
 @dataclass
@@ -80,8 +82,9 @@ Assess = Callable[[Node, "Trace"], Assessment]
 
 
 class Tracer:
-    def __init__(self, city: CityClient, assess: Assess):
-        self._city, self._assess = city, assess
+    def __init__(self, city: CityClient, assess: Assess | None, held: dict[str, int] | None = None):
+        """`held` is the money we already froze in each account. It can't leave, so what leaves later is other money."""
+        self._city, self._assess, self._held = city, assess, held or {}
 
     async def trace(self, stolen_transfers: list[dict], own_accounts: set[str]) -> Trace:
         result = Trace(sum(t["amount"] for t in stolen_transfers), set(own_accounts))
@@ -123,21 +126,38 @@ class Tracer:
                 queue.append(node.account)
 
     async def stolen_outflows(self, node: Node) -> list[Flow]:
-        """Walk the account's transfers in time order, taking the stolen money out first."""
+        """Walk the account's transfers in time order, taking the stolen money out first.
+
+        The exception is everyday spending: a small payment to someone the customer already dealt with comes from
+        their own money, if they had enough before the theft.
+        """
         arrivals = {flow.ref: flow.amount for flow in node.received.values()}
         first = min(parse(flow.at) for flow in node.received.values())
-        flows, pool = [], 0
+        flows, pool, can_leave = [], 0, node.stolen_in - self._held.get(node.account, 0)
+        own_money, familiar = self._before_the_theft(node, first)
         for transfer in sorted(node.transfers, key=lambda t: (parse(t["at"]), t["dir"] == "OUT")):
             if parse(transfer["at"]) < first:
                 continue
             if transfer["dir"] == "IN":
                 pool += arrivals.get(transfer["ref"], 0)
-            elif pool > 0:
-                taken = min(pool, transfer["amount"])
-                pool -= taken
+            elif transfer["amount"] <= EVERYDAY * node.stolen_in and transfer.get("other") in familiar and transfer["amount"] <= own_money:
+                own_money -= transfer["amount"]
+            elif pool > 0 and can_leave > 0:
+                taken = min(pool, can_leave, transfer["amount"])
+                pool, can_leave = pool - taken, can_leave - taken
                 to_account, to_bank = await self._destination(transfer)
                 flows.append(Flow(transfer["ref"], transfer["at"], taken, node.account, to_account, to_bank))
         return flows
+
+    @staticmethod
+    def _before_the_theft(node: Node, first: datetime) -> tuple[int, set[str]]:
+        """The customer's own balance before the money came, and whom they had dealt with."""
+        if not node.is_connected:
+            return 0, set()
+        since = [t for t in node.transfers if parse(t["at"]) >= first]
+        change = sum(t["amount"] if t["dir"] == "IN" else -t["amount"] for t in since)
+        familiar = {t["other"] for t in node.transfers if parse(t["at"]) < first and t.get("other") not in {None, CASH}}
+        return max(0, node.record["balance"] - change), familiar
 
     async def _destination(self, transfer: dict) -> tuple[str, str]:
         if transfer["other_bank"] == CASH:

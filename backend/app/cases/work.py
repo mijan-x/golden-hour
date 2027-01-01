@@ -14,6 +14,7 @@ from ..ai.answers import Answerer
 from ..ai.library import Library
 from ..ai.llm import Llm, Subject
 from ..ai.reader import Reader
+from ..banks import BANK_OF_PREFIX
 from ..city import clock
 from ..city.client import CityClient
 from ..policy.rules import PolicyBook
@@ -23,12 +24,6 @@ from .recorder import record
 
 WAITING = ("PLANNED", "SENT", "UNKNOWN")
 HOLDING = ("STARTING", "ACTIVE", "UNDER_REVIEW")
-BANK_OF_PREFIX = {"BC": "BCB", "DW": "DOEL", "NB": "NEON", "OH": "OHB", "SK": "SKY"}
-
-
-def bank_of(account: str) -> str:
-    return BANK_OF_PREFIX.get(account[:2], "")
-
 
 @dataclass
 class Services:

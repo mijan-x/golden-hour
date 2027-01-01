@@ -10,6 +10,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
+from ..banks import bank_of
 from ..city import clock
 from ..fraud.assessment import Assessment, Context, assess
 from ..fraud.corrections import weigh_corrections
@@ -18,7 +19,7 @@ from ..storage.models import Case
 from . import actions
 from .theft import CLOSING_MARGIN, close_case
 from .wording import say
-from .work import WAITING, Work, bank_of
+from .work import WAITING, Work
 
 RELEASE_BELOW = 20
 SIM_HOURS = 72

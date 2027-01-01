@@ -13,19 +13,24 @@ TEXTS: dict[str, dict[str, str]] = {
         "banglish": "Apnar churi jawa {stolen} Tk amra khuje peyechi ebong purotai freeze korechi, tai keu ar shorate parbe na. Taka ferot er kaj ekhon bank korbe. GD na kore thakle kore nin, ar PIN ba code kauke deben na.",
     },
     "partial": {
-        "en": "We froze {frozen} Tk of your stolen {stolen} Tk. The rest had already left before it could be stopped. Please file a police report (GD) tonight and give it to your bank, which will take the next steps.",
-        "bn": "আপনার চুরি যাওয়া {stolen} টাকার মধ্যে {frozen} টাকা আমরা ফ্রিজ করতে পেরেছি। বাকি টাকা থামানোর আগেই বেরিয়ে গেছে। আজ রাতেই GD করে ব্যাংকে জমা দিন। পরের কাজ ব্যাংক করবে।",
-        "banglish": "Apnar churi jawa {stolen} Tk er moddhe {frozen} Tk amra freeze korte perechi. Baki taka thamanor agei beriye geche. Aj ratei GD kore bank e joma din. Porer kaj bank korbe.",
+        "en": "We froze {frozen} Tk of your stolen {stolen} Tk. We couldn't secure the rest. Please file a police report (GD) tonight and give it to your bank, which will take the next steps.",
+        "bn": "আপনার চুরি যাওয়া {stolen} টাকার মধ্যে {frozen} টাকা আমরা ফ্রিজ করতে পেরেছি। বাকি টাকা আটকাতে পারিনি। আজ রাতেই GD করে ব্যাংকে জমা দিন। পরের কাজ ব্যাংক করবে।",
+        "banglish": "Apnar churi jawa {stolen} Tk er moddhe {frozen} Tk amra freeze korte perechi. Baki taka atkate parini. Aj ratei GD kore bank e joma din. Porer kaj bank korbe.",
     },
     "lost": {
-        "en": "We traced your stolen {stolen} Tk, but we couldn't secure it before it left. We're sorry. Please file a police report (GD) tonight and give it to your bank. Our record of where the money went is ready for the bank.",
-        "bn": "আপনার চুরি যাওয়া {stolen} টাকা আমরা খুঁজেছি, কিন্তু বেরিয়ে যাওয়ার আগে আটকাতে পারিনি। আমরা দুঃখিত। আজ রাতেই GD করে ব্যাংকে জমা দিন। টাকা কোথায় গেছে তার রেকর্ড ব্যাংকের জন্য তৈরি আছে।",
-        "banglish": "Apnar churi jawa {stolen} Tk amra khujechi, kintu beriye jawar age atkate parini. Amra dukkhito. Aj ratei GD kore bank e joma din. Taka kothay geche tar record bank er jonno toiri ache.",
+        "en": "We traced your stolen {stolen} Tk, but we couldn't secure it. We're sorry. Please file a police report (GD) tonight and give it to your bank. Our record of where the money went is ready for the bank.",
+        "bn": "আপনার চুরি যাওয়া {stolen} টাকা আমরা খুঁজেছি, কিন্তু আটকাতে পারিনি। আমরা দুঃখিত। আজ রাতেই GD করে ব্যাংকে জমা দিন। টাকা কোথায় গেছে তার রেকর্ড ব্যাংকের জন্য তৈরি আছে।",
+        "banglish": "Apnar churi jawa {stolen} Tk amra khujechi, kintu atkate parini. Amra dukkhito. Aj ratei GD kore bank e joma din. Taka kothay geche tar record bank er jonno toiri ache.",
     },
     "rejected": {
         "en": "We checked the payment you told us about. The bank records don't show enough to call it a theft, so we haven't frozen anyone's money. If you have more proof, such as a police report, please send it to your bank.",
         "bn": "আপনি যে লেনদেনের কথা বলেছেন, আমরা তা যাচাই করেছি। ব্যাংকের রেকর্ডে এটিকে চুরি বলার মতো যথেষ্ট প্রমাণ নেই, তাই কারও টাকা ফ্রিজ করিনি। GD-এর মতো আরও প্রমাণ থাকলে ব্যাংকে জমা দিন।",
         "banglish": "Apni je lenden er kotha bolechen, amra ta jachai korechi. Bank er record e etake churi bolar moto jothesto proman nei, tai karo taka freeze korini. GD er moto aro proman thakle bank e joma din.",
+    },
+    "unproven": {
+        "en": "We took your report seriously and followed the payment, but the bank records don't yet prove that the receiver took part in a theft, so we haven't frozen their money. Your bank has our full record. Please file a police report (GD) tonight and give it to your bank.",
+        "bn": "আপনার অভিযোগ আমরা গুরুত্ব দিয়ে দেখেছি এবং টাকাটির খোঁজ নিয়েছি। কিন্তু প্রাপক চুরিতে জড়িত কি না, ব্যাংকের রেকর্ডে তা এখনও প্রমাণ হয়নি, তাই তাঁর টাকা ফ্রিজ করিনি। আমাদের পুরো রেকর্ড আপনার ব্যাংকের কাছে আছে। আজ রাতেই GD করে ব্যাংকে জমা দিন।",
+        "banglish": "Apnar ovijog amra gurutto diye dekhechi ebong taka tar khoj niyechi. Kintu prapok churi te jorito kina, bank er record e ta ekhono proman hoyni, tai tar taka freeze korini. Amader puro record apnar bank er kache ache. Aj ratei GD kore bank e joma din.",
     },
     "not_found": {
         "en": "We couldn't find the payment with the details we have, so nothing has been frozen. Please send your bank the transaction id (it starts with TX-) from your SMS or app, and we'll look again.",
@@ -68,9 +73,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "banglish": "Privacy r karone onno karo account er kono tottho amra dite pari na. Malik nije tar bank e jiggesh korte paren.",
     },
     "spam": {
-        "en": "We received your message, but it doesn't ask for anything we can help with. For help with your account, write to us any time.",
-        "bn": "আপনার বার্তা পেয়েছি, তবে এতে সাহায্যের কোনো অনুরোধ নেই। অ্যাকাউন্ট নিয়ে সাহায্য লাগলে যেকোনো সময় লিখুন।",
-        "banglish": "Apnar message peyechi, tobe ete shahajjer kono onurodh nei. Account niye shahajjo lagle jekono shomoy likhun.",
+        "en": "Thank you for writing to us. If you ever need help with your account, write to us at any time.",
+        "bn": "আমাদের লেখার জন্য ধন্যবাদ। অ্যাকাউন্ট নিয়ে কোনো সাহায্য লাগলে যেকোনো সময় লিখুন।",
+        "banglish": "Amader lekhar jonno dhonnobad. Account niye kono shahajjo lagle jekono shomoy likhun.",
     },
 }
 

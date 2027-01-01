@@ -7,17 +7,20 @@ the action in the city's own records before we consider sending it again.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
+from ..banks import bank_of
 from ..city.client import CityError
 from ..storage.models import Action, Freeze
 from .statements import answer_arrived
-from .work import HOLDING, Work, bank_of
+from .work import HOLDING, Work
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 12
+LIST_AGAIN_MINUTES = 2
+CLOCK_TOLERANCE_MINUTES = 2
 ACCEPTED, REJECTED = "ACCEPTED", "REJECTED"
 
 
@@ -99,23 +102,38 @@ async def _settle_unknown(work: Work, unknown: list[Action]) -> None:
 
 
 async def _bank_never_got(work: Work, action: Action) -> bool:
-    """Ask the banks which freeze requests they have. Only a list made after ours can settle it."""
-    listing = await start(
-        work, f"list:{action.key}:{action.attempts}", {"type": "LIST_REQUESTS"},
-        "Asked the banks which freeze requests they received",
-    )
-    if listing.status == "FAILED":
-        return True
-    if listing.status != "DONE":
-        return False
-    wanted = (action.body["account_id"], action.body["amount"])
-    for request in listing.result["requests"]:
-        if (request["account_id"], request["amount"]) != wanted or request["sent_at"][:16] < action.started_at[:16]:
+    """Settle a freeze request that had no answer. True only if we are sure that it didn't arrive."""
+    account, amount, basis = (action.body[k] for k in ("account_id", "amount", "basis"))
+    record = await work.city.account(account)  # costs no city time, so look here first
+    known = {freeze.city_id for freeze in await work.freezes()}
+    for freeze in record.get("freezes", record.get("own_freezes", [])):
+        if (freeze["amount"], freeze["basis"]) == (amount, basis) and freeze["status"] in HOLDING and freeze["freeze_id"] not in known:
+            work.note("RECOVERY", f"The freeze in {account} is in place, although the bank never answered. We did not repeat it")
+            await apply_result(work, action, {"status": ACCEPTED, "freeze_id": freeze["freeze_id"], "kind": freeze["kind"]})
+            return False
+
+    lists = [a for a in await work.actions() if a.key.startswith(f"list:{action.key}:")]
+    newest = lists[-1] if lists else None
+    if newest is None or (newest.status == "DONE" and _minutes_since(work, newest.ready_at) >= LIST_AGAIN_MINUTES):
+        title = "Asked the banks which freeze requests they received"
+        newest = await start(work, f"list:{action.key}:{len(lists)}", {"type": "LIST_REQUESTS"}, title)
+    if newest.status != "DONE":
+        return newest.status == "FAILED"
+    for request in newest.result["requests"]:
+        is_older = _minutes_since(work, request["sent_at"]) > _minutes_since(work, action.started_at) + CLOCK_TOLERANCE_MINUTES
+        if (request["account_id"], request["amount"]) != (account, amount) or is_older:
             continue
-        if request["status"] != "PENDING":
+        if request["status"] == "PENDING":
+            work.note_once(action.key, "RECOVERY", f"The bank has our request for {account} and is still working on it, so we don't repeat it")
+        else:
+            work.note("RECOVERY", f"The bank did receive our request for {account}, so we did not repeat it")
             await apply_result(work, action, request)
         return False
     return True
+
+
+def _minutes_since(work: Work, moment: str) -> float:
+    return (work.now - datetime.fromisoformat(moment)).total_seconds() / 60
 
 
 async def apply_result(work: Work, action: Action, result: dict) -> None:
@@ -157,7 +175,7 @@ async def _freeze_requested(work: Work, action: Action, result: dict) -> None:
             evidence=action.body["evidence"], started_at=work.now.isoformat(timespec="seconds"),
         )
         work.session.add(freeze)
-    freeze.status, freeze.expires_at = "ACTIVE", expires
+    freeze.status, freeze.expires_at, freeze.started_at = "ACTIVE", expires, work.now.isoformat(timespec="seconds")
     done = "renewed" if result.get("renewed") else "accepted"
     work.note("RESULT", f"{freeze.kind.title()} freeze of {amount:,} Tk in {account} {done}", freeze=freeze.city_id, expires_at=expires)
 

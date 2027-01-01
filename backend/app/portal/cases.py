@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..cases.work import bank_of
+from ..banks import bank_of
 from ..privacy import hide_phones
 from ..storage.models import Case, CaseLink, Correction, Freeze, LlmCall, Message, Run, Step
 from .auth import AnyViewer, Officer, Session, Viewer

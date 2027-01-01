@@ -65,3 +65,10 @@ def test_amounts_are_read_without_ai(text, amount):
 
 def test_theft_is_understood_without_ai():
     assert read_without_llm("amar taka churi hoye geche")["intent"] == "THEFT"
+
+
+def test_an_amount_that_nobody_wrote_is_dropped():
+    from app.ai.reader import _keep_to_the_text
+    assert _keep_to_the_text({"amount": 2000}, "duibar taka gese", has_files=False)["amount"] is None
+    assert _keep_to_the_text({"amount": 2000}, "dui hajar taka", has_files=False)["amount"] == 2000
+    assert _keep_to_the_text({"amount": 2000}, "see the receipt", has_files=True)["amount"] == 2000

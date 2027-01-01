@@ -7,14 +7,15 @@ import asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..banks import bank_of
 from ..city import clock
 from ..city.client import CityClient, CityError
 from ..storage.models import Case, Message, Notice, Run
 from .recorder import record
 from .release import frozen_accounts
-from .theft import case_for_payments, find_payments, payment_facts
+from .theft import case_by_description, case_for_payments, find_payments, payment_facts
 from .wording import say
-from .work import Services, bank_of
+from .work import Services
 
 
 class Desk:
@@ -41,7 +42,7 @@ class Desk:
         message.reading = await self._services.reader.read_message(message, pdfs)
         record(
             session, run, "READ", message.reading["summary"], message_id=message.id, text=message.text,
-            understood_as=message.reading["intent"], story=message.reading["story"], unsure=message.reading["unsure"],
+            translation=message.reading.get("translation"), understood_as=message.reading["intent"], story=message.reading["story"], unsure=message.reading["unsure"],
             files=[f["id"] for f in message.attachments],
         )
         await session.commit()
@@ -56,17 +57,25 @@ class Desk:
         if intent == "DISPUTE":
             await self._reply(session, run, message, say("dispute", reading["language"]), "A quarrel over goods is not theft, so no money is frozen", documents=["CN-03"])
         elif intent == "SPAM":
-            await self._reply(session, run, message, say("spam", reading["language"]), "The message asks for nothing")
+            await self._reply(session, run, message, say("spam", reading["language"]), "A greeting, thanks or advertising. It asks for nothing")
         else:
             await self._answer_question(session, run, message)
         return None
 
     # Thefts
 
-    async def _report_theft(self, session: AsyncSession, run: Run, message: Message) -> int:
+    async def _report_theft(self, session: AsyncSession, run: Run, message: Message) -> int | None:
         found = await find_payments(self._city, message, [], clock.now(run))
         refs = {p["ref"] for p in found["payments"]}
-        case = await case_for_payments(session, run.id, refs) if refs else await self._open_case_of(session, run, message)
+        reading = message.reading
+        if not refs and reading["about_someone_else"] and reading["asks_for_private_details"]:
+            reason = "The caller names no payment and asks for details of another person's account. They may only hear that we have the report"
+            await self._reply(session, run, message, say("other_owner", reading["language"]), reason, documents=["CN-02"])
+            return None
+        if refs:
+            case = await case_for_payments(session, run.id, refs)
+        else:
+            case = await case_by_description(session, run.id, message) or await self._open_case_of(session, run, message)
         if case and case.status != "CLOSED":
             await self._city.add_message(case.city_id, message.city_id)
             message.case_id = case.id

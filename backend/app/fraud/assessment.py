@@ -19,6 +19,9 @@ if TYPE_CHECKING:
     from .tracer import Node
 
 FREEZE_AT = 45
+# City Notice 2 asks for only a light check before freezing money that its owner reported:
+# waiting can lose it, and a freeze can be undone. Accounts further on, which nobody reported, need more.
+REPORTED_FREEZE_AT = 38
 INNOCENT_BELOW = 10
 
 QUICK = timedelta(minutes=60)
@@ -37,6 +40,7 @@ class Signal:
 class Assessment:
     signals: list[Signal] = field(default_factory=list)
     unsure: list[str] = field(default_factory=list)
+    freeze_at: int = FREEZE_AT
 
     def add(self, code: str, points: int, reason: str) -> None:
         self.signals.append(Signal(code, points, reason))
@@ -52,7 +56,7 @@ class Assessment:
 
     @property
     def verdict(self) -> str:
-        if self.score >= FREEZE_AT:
+        if self.score >= self.freeze_at:
             return "INVOLVED"
         return "INNOCENT" if self.score < INNOCENT_BELOW else "UNSURE"
 
@@ -64,6 +68,7 @@ class Assessment:
         ordered = sorted(self.signals, key=lambda signal: -abs(signal.points))
         return {
             "score": self.score,
+            "freeze_at": self.freeze_at,
             "verdict": self.verdict,
             "against_account": [vars(s) for s in ordered if s.points > 0],
             "for_account": [vars(s) for s in ordered if s.points <= 0],
@@ -78,14 +83,17 @@ class Context:
 
     now: datetime
     ordinary: tuple[int, int] | None  # the bank's usual monthly total and largest payment
-    story: str = "UNCLEAR"  # UNAUTHORISED, DECEIVED, DISPUTE or UNCLEAR
+    story: str | None = None  # UNAUTHORISED, DECEIVED, DISPUTE, CONFLICT or UNCLEAR. None if nobody reported a theft
+    story_repeated: bool = False  # the caller's statement agrees with their first message
     sender_is_suspect: bool = False
+    sender_passed_it_on: bool = False  # the suspect sent most of the money on within the hour
     phones_in_trace: frozenset[str] = frozenset()
 
 
 STORY_POINTS = {
     "UNAUTHORISED": (25, "The owner says they did not make this payment"),
     "DECEIVED": (22, "The owner says they were tricked into paying"),
+    "CONFLICT": (-15, "The caller first reported a theft, but their statement sounds like a quarrel over goods"),
     "DISPUTE": (-45, "The caller describes a quarrel over goods or a late delivery, which is not theft"),
 }
 
@@ -113,9 +121,17 @@ def assess(node: "Node", context: Context) -> Assessment:
 def _judge_story(result: Assessment, node: "Node", context: Context) -> None:
     if node.depth == 1 and context.story in STORY_POINTS:
         result.add(f"STORY_{context.story}", *STORY_POINTS[context.story])
-    elif node.depth == 1:
+        if context.story == "CONFLICT":
+            result.unsure.append("The caller's two accounts of what happened don't agree")
+        elif context.story != "DISPUTE":
+            result.freeze_at = REPORTED_FREEZE_AT
+            if context.story_repeated:
+                result.add("STORY_REPEATED", 6, "The caller's statement agrees with their first message")
+    elif node.depth == 1 and context.story == "UNCLEAR":
         result.unsure.append("The caller hasn't explained clearly how the money left")
-    if context.sender_is_suspect:
+    if context.sender_passed_it_on and node.record.get("type", "").upper() not in {"BUSINESS", "AGENT"}:
+        result.add("FROM_SUSPECT", 34, "A suspect account passed the stolen money straight on to this one")
+    elif context.sender_is_suspect:
         result.add("FROM_SUSPECT", 25, "The money came from an account that we already judge to be involved")
 
 
@@ -153,7 +169,8 @@ def _judge_speed(result: Assessment, node: "Node", handles_strangers: bool) -> N
 def _judge_new_senders(
     result: Assessment, node: "Node", transfers: list[dict], arrived: datetime, handles_strangers: bool
 ) -> None:
-    window = [t for t in transfers if t["dir"] == "IN" and abs(parse(t["at"]) - arrived) <= timedelta(hours=6)]
+    worth_counting = max(500, 0.1 * max(flow.amount for flow in node.received.values()))  # not a friend's small change
+    window = [t for t in transfers if t["dir"] == "IN" and t["amount"] >= worth_counting and abs(parse(t["at"]) - arrived) <= timedelta(hours=6)]
     if node.is_connected:
         start = arrived - timedelta(hours=6)
         known = {t.get("other") for t in transfers if parse(t["at"]) < start}
@@ -212,10 +229,11 @@ def _judge_history(result: Assessment, node: "Node", before: list[dict], account
         money_out = sum(t["amount"] for t in before if t["dir"] == "OUT")
         if money_in and money_out and 0.4 <= money_out / money_in <= 2.5:
             result.add("REAL_AGENT", -25, "Money flows both ways, as it does for a real agent")
-    if node.is_connected and node.sent:
+    sent = sum(flow.amount for flow in node.sent)
+    if node.is_connected and sent >= 0.3 * node.stolen_in:  # a little shopping says nothing about the rest
         known = {t.get("other") for t in before} - {None, "CASH"}
         to_known = sum(flow.amount for flow in node.sent if flow.to_account in known)
-        if to_known >= 0.6 * sum(flow.amount for flow in node.sent):
+        if to_known >= 0.6 * sent:
             result.add("KNOWN_RECEIVERS", -15, "Most of what left went to accounts this customer already dealt with")
 
 

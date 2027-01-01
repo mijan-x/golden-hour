@@ -27,7 +27,8 @@ async def answer_arrived(work: Work, info: str, status: str, answer: dict) -> No
         reading = _read_plainly(answer["text"])
     else:
         pdfs = [await work.city.file(f["url"]) for f in files]
-        reading = await work.services.reader.read_statement(work.subject, info, answer["text"], pdfs)
+        first = (await work.messages())[0].text
+        reading = await work.services.reader.read_statement(work.subject, info, answer["text"], pdfs, first)
 
     statement = {
         "id": answer["evidence_id"], "info": info, "text": answer["text"],
@@ -37,7 +38,7 @@ async def answer_arrived(work: Work, info: str, status: str, answer: dict) -> No
         statement["matches"], check = _matches_records(work, statement)
         work.note("CHECK", check, evidence=statement["files"] or [statement["id"]], reading=reading)
     else:
-        work.note("STATEMENT", f"Caller's {asked}: {reading['summary']}", evidence=[statement["id"]], text=answer["text"], files=statement["files"])
+        work.note("STATEMENT", f"Caller's {asked}: {reading['summary']}", evidence=[statement["id"]], text=answer["text"], translation=reading.get("translation"), files=statement["files"])
     work.remember("statements", [*work.statements, statement])
     work.remember_in("asked", info, "AVAILABLE" if statement.get("matches", True) else "MISMATCH")
 
@@ -45,7 +46,7 @@ async def answer_arrived(work: Work, info: str, status: str, answer: dict) -> No
 def _read_plainly(text: str) -> dict:
     code = re.search(r"\b\d{4,8}\b", text)
     return {
-        "story": "UNCLEAR", "amount": find_amount(text), "code": code.group() if code else None,
+        "story": "UNCLEAR", "amount": find_amount(text), "payment_count": None, "code": code.group() if code else None,
         "transfer_ids": [t.upper() for t in re.findall(r"TX-\d+", text, re.IGNORECASE)], "account_ids": [],
         "summary": text[:160],
     }

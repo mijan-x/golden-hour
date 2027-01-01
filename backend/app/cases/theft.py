@@ -8,12 +8,14 @@ stopped last time, which is why a restart in the middle of a run is harmless.
 from __future__ import annotations
 
 from datetime import timedelta
+from difflib import SequenceMatcher
+from itertools import combinations
 
 from sqlalchemy import select
 
 from ..city import clock
 from ..city.client import CityError
-from ..fraud.assessment import FREEZE_AT, Assessment, Context, assess
+from ..fraud.assessment import Assessment, Context, assess
 from ..fraud.corrections import apply_corrections, load_corrections
 from ..fraud.tracer import Node, Trace, Tracer
 from ..policy.rules import FreezePlan, FreezeRule
@@ -23,13 +25,18 @@ from .links import link_cases
 from .wording import say
 from .work import WAITING, Work
 
+THEFT_STORIES = {"UNAUTHORISED", "DECEIVED"}
 SMALLEST_FREEZE = 100
 WATCH_MINUTES = 30
 SETTLE_MINUTES = 14  # how long to keep looking when nothing more can be frozen
+UNSURE_MINUTES = 32  # longer while a suspect still has the money, because its next move can decide the case
 CLOSING_MARGIN = 3  # close before the run ends, because nothing works afterwards
-RENEW_WHEN_LEFT = 9
+# Renew after 30% of the time that the document promises. A bank can end a freeze sooner than its document says,
+# and a renewal itself takes about 6 minutes.
+RENEW_AFTER = 0.3
 NO_REPORT = {"NONE", "MISMATCH"}  # answers that can never make a temporary freeze permanent
 SEARCH_BACK = timedelta(hours=36)
+SPLIT_WINDOW = timedelta(hours=3)  # payments of one theft come close together
 
 
 async def advance(work: Work) -> None:
@@ -52,11 +59,14 @@ async def advance(work: Work) -> None:
 
 async def _find_stolen_payments(work: Work) -> list[dict]:
     why_not = "The caller gave no transaction id and no amount"
-    if not work.fact("stolen"):
-        first = (await work.messages())[0]
-        found = await find_payments(work.city, first, [s["reading"] for s in work.statements], work.now)
-        why_not = found["why_not"]
-        work.case.facts.update(payment_facts(found))
+    message = (await work.messages())[0]
+    if work.fact("searched") != len(work.statements):  # every new answer can point to more payments
+        found = await find_payments(work.city, message, [s["reading"] for s in work.statements], work.now)
+        why_not = found["why_not"] or why_not
+        if len(found["payments"]) > len(work.fact("stolen", [])):
+            work.case.facts.update(payment_facts(found))
+        work.remember("searched", len(work.statements))
+        work.remember("why_not", why_not)
     if stolen := work.fact("stolen"):
         for payment in stolen:
             work.involve(payment["from_bank"], payment["to_bank"])
@@ -67,6 +77,10 @@ async def _find_stolen_payments(work: Work) -> list[dict]:
         await work.save()
         return stolen
 
+    why_not = work.fact("why_not", why_not)
+    if other := await case_by_description(work.session, work.run.id, message, besides=work.case.id):
+        await _close_as_duplicate(work, other, "It names the same owner and the same amount")
+        return []
     await actions.ask(work, "TRANSACTION_ID", why_not)
     await actions.ask(work, "AMOUNT_AND_TIME", why_not)
     asked = work.fact("asked", {})
@@ -89,9 +103,9 @@ def payment_facts(found: dict) -> dict:
 async def find_payments(city, message: Message, readings: list[dict], now) -> dict:
     """Use the ids the caller gave. Without one, look for the amount in their own accounts."""
     own = message.customer["accounts"]
-    first = message.reading or {}
+    told = [message.reading or {}, *readings]
     ids = [message.transfer_ref] if message.transfer_ref else []
-    for reading in [first, *readings]:
+    for reading in told:
         ids += reading.get("transfer_ids") or []
     payments = []
     for ref in dict.fromkeys(ids):
@@ -101,13 +115,19 @@ async def find_payments(city, message: Message, readings: list[dict], now) -> di
             if error.code != "TRANSFER_NOT_FOUND":
                 raise
     payments = [p for p in payments if p["to_account"] != "CASH" and p["to_account"] not in own]
+    amounts = list(dict.fromkeys(r["amount"] for r in reversed(told) if r.get("amount")))
     if payments:
         owner_writes = all(p["from_account"] in own for p in payments)
         unsure = [] if owner_writes else ["The caller doesn't own the account that paid, so we tell them nothing private"]
-        return {"payments": payments, "owner_writes": owner_writes, "how": "The caller gave the transaction id", "unsure": unsure, "why_not": ""}
+        how, more = "The caller gave the transaction id", []
+        if owner_writes:
+            more = await _other_stolen_payments(city, payments, amounts, max((r.get("payment_count") or 0 for r in told), default=0))
+        if more:
+            how += ", and described more payments than that one"
+            unsure.append("We found the other payments by amount and time, among payments to accounts that the owner had never paid")
+        return {"payments": payments + more, "owner_writes": owner_writes, "how": how, "unsure": unsure, "why_not": ""}
 
     nothing = {"payments": [], "owner_writes": True, "how": "", "unsure": []}
-    amounts = [r["amount"] for r in reversed([first, *readings]) if r.get("amount")]
     if not amounts:
         return nothing | {"why_not": "The caller gave no transaction id and no amount"}
     recent = []
@@ -124,7 +144,43 @@ async def find_payments(city, message: Message, readings: list[dict], now) -> di
                 return {"payments": [await city.transfer(near[0]["ref"])], "owner_writes": True, "how": how, "unsure": unsure, "why_not": ""}
             if len(near) > 1:
                 return nothing | {"why_not": f"{len(near)} recent payments fit {amount:,} Tk"}
+        if several := _adding_up_to(recent[:12], amount):
+            unsure = ["We matched the payments by their total, because the caller gave no transaction id"]
+            found = [await city.transfer(t["ref"]) for t in several]
+            return {"payments": found, "owner_writes": True, "how": "Several recent payments add up to the amount", "unsure": unsure, "why_not": ""}
     return nothing | {"why_not": f"No recent payment fits {amounts[0]:,} Tk"}
+
+
+async def _other_stolen_payments(city, named: list[dict], amounts: list[int], count: int) -> list[dict]:
+    """Thieves often split the money. Look for the rest if the caller describes more than the payment they named."""
+    total = sum(p["amount"] for p in named)
+    missing = max(amounts, default=0) - total
+    if missing < 0.02 * total and count <= len(named):
+        return []
+    account, moment = named[0]["from_account"], clock.parse(named[0]["at"])
+    transfers = await city.account_transfers(account)
+    known = {t.get("other") for t in transfers if moment - clock.parse(t["at"]) > SPLIT_WINDOW}
+    refs = {p["ref"] for p in named}
+    candidates = sorted(
+        (
+            t for t in transfers
+            if t["dir"] == "OUT" and t["other_bank"] != "CASH" and t["ref"] not in refs and t.get("other") not in known
+            and abs(clock.parse(t["at"]) - moment) <= SPLIT_WINDOW
+        ),
+        key=lambda t: abs(clock.parse(t["at"]) - moment),
+    )
+    chosen = _adding_up_to(candidates[:12], missing) if missing > 0 else []
+    if not chosen and count > len(named):
+        chosen = candidates[:count - len(named)]
+    return [await city.transfer(t["ref"]) for t in chosen]
+
+
+def _adding_up_to(transfers: list[dict], amount: int) -> list[dict]:
+    for size in range(1, 5):
+        for group in combinations(transfers, size):
+            if abs(sum(t["amount"] for t in group) - amount) <= 0.02 * amount:
+                return list(group)
+    return []
 
 
 async def case_for_payments(session, run_id: int, refs: set[str], besides: int | None = None) -> Case | None:
@@ -136,13 +192,41 @@ async def case_for_payments(session, run_id: int, refs: set[str], besides: int |
     return None
 
 
+async def case_by_description(session, run_id: int, message: Message, besides: int | None = None) -> Case | None:
+    """Relatives often write first, or as well, and can't give an id. Match the owner and the amount instead."""
+    reading = message.reading or {}
+    if not reading.get("about_someone_else"):
+        return None
+    cases = await session.scalars(select(Case).where(Case.run_id == run_id, Case.kind == "THEFT").order_by(Case.id))
+    for case in cases:
+        payments = case.facts.get("stolen", [])
+        if case.id == besides or not payments:
+            continue
+        if {p["from_account"] for p in payments} & set(reading.get("account_ids") or []):
+            return case
+        owner = await session.scalar(select(Message).where(Message.case_id == case.id).order_by(Message.id).limit(1))
+        amounts = {p["amount"] for p in payments} | {sum(p["amount"] for p in payments)}
+        if reading.get("amount") in amounts and _same_name(reading.get("owner_name"), owner.customer["name"]):
+            return case
+    return None
+
+
+def _same_name(one: str | None, two: str) -> bool:
+    """Bangla names have many Latin spellings, such as Rahima and Roheema."""
+    return bool(one) and SequenceMatcher(None, one.lower(), two.lower()).ratio() >= 0.75
+
+
 async def _close_if_duplicate(work: Work, stolen: list[dict]) -> bool:
     other = await case_for_payments(work.session, work.run.id, {p["ref"] for p in stolen}, besides=work.case.id)
     if other is None or other.id > work.case.id or await work.freezes():
         return False
-    work.remember("duplicate_of", other.id)
-    await _close(work, "DUPLICATE", "duplicate", f"Case {other.city_id} already covers this payment.", [stolen[0]["ref"]])
+    await _close_as_duplicate(work, other, "It is about the same payment", [stolen[0]["ref"]])
     return True
+
+
+async def _close_as_duplicate(work: Work, other: Case, why: str, evidence: list[str] | None = None) -> None:
+    work.remember("duplicate_of", other.id)
+    await _close(work, "DUPLICATE", "duplicate", f"Case {other.city_id} already covers this theft. {why}.", evidence or work.statement_ids())
 
 
 # 2. Where did it go, and who is involved?
@@ -150,32 +234,45 @@ async def _close_if_duplicate(work: Work, stolen: list[dict]) -> bool:
 
 def _story(work: Work, message: Message) -> str:
     """The newest clear account of what happened."""
+    first = (message.reading or {}).get("story", "UNCLEAR")
     for statement in reversed(work.statements):
-        if statement["reading"].get("story", "UNCLEAR") != "UNCLEAR":
-            return statement["reading"]["story"]
-    return (message.reading or {}).get("story", "UNCLEAR")
+        story = statement["reading"].get("story", "UNCLEAR")
+        if story != "UNCLEAR":
+            return "CONFLICT" if story == "DISPUTE" and first in THEFT_STORIES else story
+    return first
+
+
+def _story_repeated(work: Work, message: Message) -> bool:
+    told = {(message.reading or {}).get("story")} & THEFT_STORIES
+    later = {s["reading"].get("story") for s in work.statements if s["info"] == "HOW_IT_HAPPENED"} & THEFT_STORIES
+    return bool(told and later)
 
 
 async def _follow_the_money(work: Work, stolen: list[dict]) -> Trace:
     message = (await work.messages())[0]
     story, now, policy = _story(work, message), work.now, work.policy
+    repeated = _story_repeated(work, message)
     corrections = await load_corrections(work.session)
     await work.save()
 
     def judge(node: Node, trace: Trace) -> Assessment:
         senders = {flow.from_account for flow in node.received.values()}
-        suspect = any(
-            (sender := trace.nodes.get(a)) and sender.assessment and sender.assessment.verdict == "INVOLVED" for a in senders
-        )
+        suspects = [
+            s.assessment for a in senders if (s := trace.nodes.get(a)) and s.assessment and s.assessment.verdict == "INVOLVED"
+        ]
         phones = frozenset(n.record["phone"] for n in trace.nodes.values() if n is not node and n.record.get("phone"))
         result = assess(node, Context(
             now=now, ordinary=policy.ordinary(node.bank, node.record.get("type", "")),
-            story=story, sender_is_suspect=suspect, phones_in_trace=phones,
+            story=story, story_repeated=repeated, sender_is_suspect=bool(suspects),
+            sender_passed_it_on=any("LEFT_QUICKLY" in s.codes for s in suspects), phones_in_trace=phones,
         ))
         apply_corrections(result, node, corrections)
         return result
 
-    trace = await Tracer(work.city, judge).trace(stolen, set(message.customer["accounts"]))
+    held: dict[str, int] = {}
+    for freeze in actions.holding(await work.freezes()):
+        held[freeze.account_id] = held.get(freeze.account_id, 0) + freeze.amount
+    trace = await Tracer(work.city, judge, held).trace(stolen, set(message.customer["accounts"]))
     for node in trace.nodes.values():
         work.involve(node.bank)
         receipt = node.assessment.receipt()
@@ -249,17 +346,15 @@ async def _amount_to_freeze(work: Work, trace: Trace, node: Node) -> int:
         return 0
     if await _was_released(work, node.account):
         return 0
-    rules = work.policy.freeze_rules(node.bank)
-    if here and not any(rule.can_repeat for rule in rules):
-        work.note_once(node.account, "LIMIT", f"{node.bank} takes one freeze request for each account in a case, and we have used it")
-        return 0
-
     held_here = sum(f.amount for f in actions.holding(freezes) if f.account_id == node.account)
     held_total = sum(f.amount for f in actions.holding(freezes)) + sum(a.body["amount"] for a in pending)
     amount = min(node.remaining - held_here, trace.stolen - held_total)
     if node.is_connected:
         frozen = sum(f["amount"] for f in node.record["freezes"] if f["status"] in {"ACTIVE", "STARTING", "UNDER_REVIEW"})
         amount = min(amount, node.record["balance"] - frozen)
+    if amount >= SMALLEST_FREEZE and here and not any(rule.can_repeat for rule in work.policy.freeze_rules(node.bank)):
+        work.note_once(node.account, "LIMIT", f"{node.bank} takes one freeze request for each account in a case, and we have used it")
+        return 0
     return amount
 
 
@@ -316,7 +411,7 @@ async def _request_freeze(work: Work, node: Node, plan: FreezePlan, lesson: dict
     receipt = node.assessment.receipt()
     work.note(
         "DECISION", f"Freeze {amount:,} Tk in {node.account}", account=node.account, amount=amount,
-        reason=f"Evidence reached {receipt['score']} of 100. We act from {FREEZE_AT}", **receipt,
+        reason=f"Evidence reached {receipt['score']} of 100. We act from {receipt['freeze_at']}", **receipt,
         documents=[rule.document], rule=rule.quote, evidence=evidence, rejected_options=_rejected_options(work, node, rule, amount),
     )
     await actions.start(work, f"freeze:{node.account}:{attempt}", body, f"Asked {node.bank} to freeze {amount:,} Tk in {node.account}")
@@ -391,13 +486,13 @@ async def _wait_to_confirm(work: Work, freeze: Freeze, rule: FreezeRule, missing
         )
     if not freeze.expires_at or work.fact("asked", {}).get("POLICE_REPORT") in NO_REPORT:
         return
-    left = (clock.parse(freeze.expires_at) - work.now).total_seconds() / 60
-    if left <= RENEW_WHEN_LEFT and work.minutes_left > CLOSING_MARGIN + 6:
-        mark = freeze.expires_at[11:16]
+    ends, started = clock.parse(freeze.expires_at), clock.parse(freeze.started_at)
+    renewing = [a for a in await work.actions(*WAITING) if a.key.startswith(f"renew:{freeze.city_id}:")]
+    if not renewing and work.now >= started + RENEW_AFTER * (ends - started) and work.minutes_left > CLOSING_MARGIN + 6:
         await actions.start(
-            work, f"renew:{freeze.city_id}:{mark}",
+            work, f"renew:{freeze.city_id}:{freeze.started_at[11:16]}",
             {"type": "REQUEST_FREEZE", "account_id": freeze.account_id, "amount": freeze.amount, "basis": freeze.basis, "evidence": freeze.evidence},
-            f"Renew the temporary freeze in {freeze.account_id} before it ends at {mark}",
+            f"Renew the temporary freeze in {freeze.account_id} early, while we wait for: {', '.join(missing).replace('_', ' ').lower()}",
         )
 
 
@@ -431,8 +526,13 @@ async def _close_if_finished(work: Work, trace: Trace) -> None:
         busy = [a for a in await work.actions(*WAITING) if a.type not in {"WATCH_ACCOUNT", "LIST_REQUESTS"}]
         police = work.fact("asked", {}).get("POLICE_REPORT")
         unfinished = [f for f in freezes if (f.kind == "TEMPORARY" and police not in NO_REPORT) or f.status == "UNDER_REVIEW"]
+        waits_for_report = police == "LATER" and any(
+            n.assessment.verdict == "INVOLVED" and n.remaining >= SMALLEST_FREEZE and n.bank in {f.bank for f in await work.freezes() if f.kind == "TEMPORARY"}
+            for n in trace.nodes.values()
+        )
         all_settled = frozen + trace.cashed_out >= trace.stolen - SMALLEST_FREEZE
-        if busy or unfinished or (not all_settled and work.minutes_open < SETTLE_MINUTES):
+        in_doubt = any(n.assessment.verdict == "UNSURE" and n.remaining >= SMALLEST_FREEZE for n in trace.nodes.values())
+        if busy or unfinished or waits_for_report or (not all_settled and work.minutes_open < (UNSURE_MINUTES if in_doubt else SETTLE_MINUTES)):
             return
 
     verdicts = {n.assessment.verdict for n in trace.nodes.values()}
@@ -444,7 +544,7 @@ async def _close_if_finished(work: Work, trace: Trace) -> None:
     elif "INVOLVED" in verdicts:
         outcome, text = "LOST", "lost"
     else:
-        outcome, text = "REJECTED", "rejected"
+        outcome, text = "REJECTED", "unproven" if "UNSURE" in verdicts else "rejected"
     await _close(work, outcome, text, _report(work, trace, freezes, frozen), evidence, stolen=trace.stolen, frozen=frozen)
 
 
@@ -466,7 +566,8 @@ async def _close(work: Work, outcome: str, text: str, report: str, evidence: lis
     messages = await work.messages()
     first = messages[0]
     language = (first.reading or {}).get("language", "en")
-    if not work.fact("owner_writes", True) and text != "duplicate":
+    someone_else = (first.reading or {}).get("about_someone_else", False)
+    if not work.fact("owner_writes", not someone_else) and text != "duplicate":
         text = "other_owner"
     if text in {"recovered", "partial", "lost"}:
         to_caller = say(text, language, **amounts)

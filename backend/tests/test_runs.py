@@ -32,10 +32,14 @@ class ScriptedLlm:
         if purpose == "answer question":
             return {"answer": "Open on Sunday.", "sources": ["BC-N21"], "could_answer": True}
         if purpose == "read message":
-            return read_without_llm(text.split("<message>")[1]) | {"story": story}
+            words = text.split("<message>")[1]
+            relative = {"about_someone_else": True, "owner_name": "Roheema Khatun"} if "my mother" in words else {}
+            return read_without_llm(words) | {"story": story, "payment_count": 2 if "twice" in words else None} | relative
         source = "SALE" if "sold" in text else "SALARY" if "salary" in text else "NOT_SAID"
+        answer = text.split("<answer>")[1]
+        story = "DISPUTE" if "deadline" in answer else story
         amount = 85000 if "GD copy" in text else None
-        return {"story": story, "amount": amount, "transfer_ids": [], "account_ids": [], "money_source": source, "payer_name": None, "knows_payer": None, "code": None, "summary": text[-60:]}
+        return {"story": story, "amount": amount, "payment_count": None, "transfer_ids": [], "account_ids": [], "money_source": source, "payer_name": None, "knows_payer": None, "code": None, "summary": text[-60:]}
 
 
 class Service:
@@ -243,6 +247,79 @@ def test_an_honest_shop_gets_its_money_back(tmp_path):
         await city.write("MSG-1", "my shop account is frozen, please release", ["DW-7"], customer="C-5")
         await until(lambda: city.cases.get("K-1", {}).get("outcome"))
         assert city.cases["K-1"]["outcome"] == "RELEASED" and city.freezes["FZ-OLD"]["status"] == "RELEASED"
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_a_temporary_freeze_lives_until_the_police_report_comes(tmp_path):
+    async def story(path):
+        city = rahima()
+        city.answers[("MSG-1", "POLICE_REPORT")] = "LATER"
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB", "NEON", "DOEL")
+        await city.write("MSG-1", "85 hajar stolen", ["BC-1029"], "TX-1")
+        await until(lambda: any(f["kind"] == "TEMPORARY" for f in city.freezes.values()))
+
+        async def bring_report():
+            report = {"id": "F-9", "name": "gd.pdf", "content_type": "application/pdf", "url": "/v1/runs/R-1/files/F-9"}
+            await city.send("CALLER_UPDATE", message_id="MSG-1", info="POLICE_REPORT", evidence_id="ST-99", text="GD copy", attachments=[report])
+
+        city.later(28, bring_report)
+        await until(lambda: city.cases["K-1"].get("outcome"))
+        assert city.cases["K-1"]["outcome"] == "RECOVERED"
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_a_relative_without_an_id_joins_the_same_case(tmp_path):
+    async def story(path):
+        city = rahima()
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB", "NEON", "DOEL")
+        event = {"bank": "BCB", "customer": {"id": "C-118", "name": "Rahima Khatun", "accounts": ["BC-1029"]}, "attachments": []}
+        await city.send("MESSAGE", id="MSG-1", text="85 hajar stolen", transfer_ref="TX-1", **event)
+        await until(lambda: city.cases.get("K-1"))
+        await city.write("MSG-2", "my mother lost 85 hajar, stolen", ["DW-0317"], customer="C-119")
+        await until(lambda: city.cases["K-1"].get("outcome"))
+        assert city.cases["K-1"]["message_ids"] == ["MSG-1", "MSG-2"] and len(city.cases) == 1
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_all_payments_of_a_split_theft_are_found(tmp_path):
+    async def story(path):
+        city = FakeCity()
+        city.account("DW-1", balance=90000)
+        for number in range(3):
+            city.account(f"DW-5{number}0", "STUDENT", balance=21000, owner=f"C-{number}", usual=3000)
+            city.pay(f"TX-{number}", -10 + number, "DW-1", f"DW-5{number}0", 20000)
+        city.answers = {("MSG-1", "HOW_IT_HAPPENED"): "stolen"}
+        service = Service(city, path)
+        await service.start()
+        await city.start("DOEL")
+        await city.write("MSG-1", "60 hajar stolen", ["DW-1"], "TX-1")
+        await until(lambda: city.cases.get("K-1", {}).get("outcome"))
+        assert sum(f["amount"] for f in city.freezes.values()) == 60000 and city.cases["K-1"]["outcome"] == "RECOVERED"
+        await service.crash()
+
+    play(story, tmp_path)
+
+
+def test_one_odd_detail_does_not_undo_a_theft_report(tmp_path):
+    async def story(path):
+        city = rahima()
+        city.answers[("MSG-1", "HOW_IT_HAPPENED")] = "he said pay before the deadline"
+        service = Service(city, path)
+        await service.start()
+        await city.start("BCB", "NEON", "DOEL")
+        await city.write("MSG-1", "85 hajar stolen, I was tricked", ["BC-1029"], "TX-1")
+        await until(lambda: city.cases.get("K-1", {}).get("outcome"))
+        assert city.cases["K-1"]["outcome"] == "RECOVERED"
         await service.crash()
 
     play(story, tmp_path)

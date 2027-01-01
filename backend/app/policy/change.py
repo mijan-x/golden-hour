@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from ..ai.llm import Llm, LlmUnavailable, Subject
 from .rules import PolicyBook
 
@@ -12,7 +14,7 @@ _RULE = {
     "type": "object",
     "properties": {
         "document": {"type": "string", "description": "The id to cite as the basis"},
-        "kind": {"type": "string", "enum": ["PERMANENT", "TEMPORARY"]},
+        "kind": {"type": "string", "enum": ["PERMANENT", "TEMPORARY"], "description": "TEMPORARY only if a new freeze ends by itself after a stated time"},
         "evidence": {**_EVIDENCE, "description": "Needed in every freeze request"},
         "max_amount": {**_LIMIT, "description": "The rule can't be used above this amount"},
         "max_per_request": {**_LIMIT, "description": "Most in one request, when more requests are allowed"},
@@ -42,20 +44,28 @@ _FORM = {
 }
 _SYSTEM = """You turn a bank's fraud document into exact rules for a program.
 TRACE is the transfer that brought the money. ACCOUNT_CHECK is a look at the receiving account. STATEMENT is what the caller told us.
-Use only what the document says. Leave a limit null if the document has none. Give release as null if the document has no release rule."""
+You also get the bank's present rule as JSON. The new document often changes one thing and leaves the rest.
+Start from the present rule, change exactly what the document changes, and put the new document's id in it.
+Limits that it doesn't mention stay as they are. Old freezes that must be confirmed again don't make new freezes temporary.
+Give release as null unless the document says what evidence a release needs."""
 
 
-async def read_rule_change(llm: Llm, run_id: int, event: dict, text: str | None, pdf: bytes | None) -> dict:
+async def read_rule_change(
+    llm: Llm, run_id: int, event: dict, text: str | None, pdf: bytes | None, earlier: list[dict]
+) -> dict:
     """The change to save for this run. Without the LLM we keep the old conditions under the new id."""
     bank, document, withdrawn = event["bank"], event["document"]["id"], event["withdrawn"]
     change = {"bank": bank, "withdrawn": withdrawn, "document": document}
-    prompt = f"Document id: {document}\nIt replaces: {withdrawn}\n\n{text or 'See the file.'}"
+    present = [r for r in PolicyBook.for_run(earlier).banks[bank]["freeze"] if r["document"] == withdrawn]
+    prompt = f"Document id: {document}\nIt replaces: {withdrawn}\nPresent rule: {json.dumps(present)}\n\n{text or 'See the file.'}"
     try:
         found = await llm.fill_form("read new rule", Subject(run_id), _SYSTEM, prompt, _FORM, [pdf] if pdf else None)
+        for rule in found["freeze"]:
+            if rule["kind"] == "TEMPORARY" and not rule.get("lasts_minutes"):
+                rule["kind"] = "PERMANENT"
         change |= {"freeze": found["freeze"], "release": found["release"], "summary": found["summary"]}
     except LlmUnavailable:
         change["summary"] = "The AI was not available, so the old conditions are kept under the new document"
     if not change.get("freeze"):
-        old = [r for r in PolicyBook.for_run([]).banks[bank]["freeze"] if r["document"] == withdrawn]
-        change["freeze"] = [{**rule, "document": document} for rule in old]
+        change["freeze"] = [{**rule, "document": document} for rule in present]
     return change

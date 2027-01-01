@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import date
 from functools import cached_property
 from pathlib import Path
 
@@ -23,16 +22,14 @@ class Library:
     def replaced(self) -> set[str]:
         return {d["replaces"] for d in self.documents.values() if d["replaces"]}
 
-    def in_force(self, bank: str, on: date | None = None) -> list[dict]:
-        today = (on or date(2027, 1, 1)).isoformat()
-        return [
-            d for d in self.documents.values()
-            if d["issuer"] in {bank, CITY_ISSUER} and d["id"] not in self.replaced and d["effective"] <= today
-        ]
+    def for_answers(self, banks: set[str]) -> list[dict]:
+        """What may answer a customer's question: also notices about a date that is still to come."""
+        issuers = banks | {CITY_ISSUER}
+        return [d for d in self.documents.values() if d["issuer"] in issuers and d["id"] not in self.replaced]
 
-    def titles_for(self, bank: str) -> str:
-        return "\n".join(f"{d['id']}: {d['title']}" for d in self.in_force(bank))
+    def titles_for(self, banks: set[str]) -> str:
+        return "\n".join(f"{d['id']}: {d['title']} (from {d['effective']})" for d in self.for_answers(banks))
 
-    def texts(self, bank: str, ids: list[str], limit: int = 3) -> list[dict]:
-        allowed = {d["id"]: d for d in self.in_force(bank)}
+    def texts(self, banks: set[str], ids: list[str], limit: int = 3) -> list[dict]:
+        allowed = {d["id"]: d for d in self.for_answers(banks)}
         return [allowed[i] for i in ids if i in allowed][:limit]

@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ..cases.work import bank_of
+from ..banks import bank_of
 from ..privacy import mask_account
 from ..storage.models import Case, Freeze, Message, Step
 from .auth import Viewer
@@ -26,7 +26,7 @@ CALLER_STEPS = {
     "MESSAGE": "Another message joined this case",
     "REPLIED": "The caller was answered",
 }
-CALLER_FIELDS = {"text", "message_to_caller", "reading"}
+CALLER_FIELDS = {"text", "translation", "message_to_caller", "reading"}
 ACCOUNT_FIELDS = {"against_account", "for_account", "signals", "account_type", "reason", "rejected_options"}
 
 

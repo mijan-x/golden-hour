@@ -130,6 +130,8 @@ class FakeCity:
             await self.send("ACTION_RESULT", action_id=id, result=action["result"])
 
         self.later(minutes, finish)
+        if fault == "SILENT":  # the real city doesn't list this action either
+            self.cases[case]["action_ids"].remove(id)
         return fail(504, "BANK_TIMEOUT") if fault == "SILENT" else ok({"action_id": id, "ready_at": ready.isoformat()}, 202)
 
     def result(self, case: str, body: dict) -> dict:
@@ -138,11 +140,15 @@ class FakeCity:
                 return {"account_id": body["account_id"], "ends_at": (self.now() + timedelta(minutes=body["minutes"])).isoformat()}
             case "ASK_CALLER":
                 answer = self.answers.get((body.get("message_id"), body["info"]))
-                if answer is None:
-                    return {"status": "NONE"}
+                if answer is None or answer == "LATER":
+                    return {"status": answer or "NONE"}
                 files = [{"id": f"F-{len(self.actions)}", "name": "a.pdf", "content_type": "application/pdf", "url": "/v1/runs/R-1/files/F-1"}] if body["info"] == "POLICE_REPORT" else []
                 return {"status": "AVAILABLE", "evidence_id": f"ST-{len(self.actions)}{len(self.events)}", "text": answer, "attachments": files}
             case "REQUEST_FREEZE":
+                again = next((f for f in self.freezes.values() if f["account_id"] == body["account_id"] and f["kind"] == "TEMPORARY" and f["status"] == "ACTIVE"), None)
+                if again:
+                    self.lapse_later(again["freeze_id"])
+                    return {"status": "ACCEPTED", "freeze_id": again["freeze_id"], "kind": "TEMPORARY", "renewed": True}
                 account, held = body["account_id"], sum(f["amount"] for f in self.freezes.values() if f["account_id"] == body["account_id"] and f["status"] == "ACTIVE")
                 if self.balance(account) - held < body["amount"]:
                     return {"status": "REJECTED", "reason": "INSUFFICIENT_BALANCE"}
@@ -151,6 +157,8 @@ class FakeCity:
                 for t in self.transfers:  # frozen money can't leave
                     if t["from"] == account and t["at"] > self.now():
                         t["blocked"] = True
+                if kind == "TEMPORARY":
+                    self.lapse_later(id)
                 return {"status": "ACCEPTED", "freeze_id": id, "kind": kind}
             case "CONFIRM_FREEZE":
                 self.freezes[body["freeze_id"]] |= {"kind": "PERMANENT", "basis": body["basis"]}
@@ -164,6 +172,18 @@ class FakeCity:
                 mine = [a for a in self.actions.values() if a["case_id"] == case and a["type"] == "REQUEST_FREEZE"]
                 return {"requests": [{"sent_at": a["started_at"], "status": "PENDING", **{k: a["body"][k] for k in ("account_id", "amount", "basis")}} | (a["result"] or {}) for a in mine]}
         raise AssertionError(body["type"])
+
+    def lapse_later(self, id: str):
+        """Like the real city, end a temporary freeze after 20 minutes, although the document says 30."""
+        freeze = self.freezes[id]
+        freeze["round"] = mine = freeze.get("round", 0) + 1
+
+        async def lapse():
+            if freeze["round"] == mine and freeze["kind"] == "TEMPORARY" and freeze["status"] == "ACTIVE":
+                freeze["status"] = "LAPSED"
+                await self.send("FREEZE_LAPSED", freeze_id=id, account_id=freeze["account_id"], amount=freeze["amount"])
+
+        self.later(20, lapse)
 
     @staticmethod
     def full(t: dict) -> dict:

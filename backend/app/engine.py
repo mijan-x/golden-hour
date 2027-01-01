@@ -294,14 +294,18 @@ class RunWorker:
                 return
             freeze.status = "LAPSED"
             run = await session.get_one(Run, self._run_id)
-            record(session, run, "LAPSED", f"The temporary freeze of {event['amount']:,} Tk in {event['account_id']} ended", case_id=freeze.case_id)
+            lasted = (clock.parse(event["at"]) - clock.parse(freeze.started_at)).total_seconds() / 60
+            title = f"The temporary freeze of {event['amount']:,} Tk in {event['account_id']} ended after {lasted:.0f} minutes"
+            record(session, run, "LAPSED", title, case_id=freeze.case_id, documents=[freeze.basis])
             await session.commit()
         self._dirty.add(freeze.case_id)
 
     async def _on_rule_change(self, event: dict) -> None:
         document = event["document"]
         pdf = await self._city.file(document["attachment"]["url"]) if document["attachment"] else None
-        change = await read_rule_change(self._services.llm, self._run_id, event, document["body"], pdf)
+        async with self._services.database.session() as session:
+            earlier = (await session.get_one(Run, self._run_id)).policy_changes
+        change = await read_rule_change(self._services.llm, self._run_id, event, document["body"], pdf, earlier)
         async with self._services.database.session() as session:
             run = await session.get_one(Run, self._run_id)
             if not any(c["document"] == change["document"] for c in run.policy_changes):
